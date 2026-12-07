@@ -4,6 +4,32 @@ Semua perubahan penting pada proyek ini didokumentasikan di file ini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan
 [Semantic Versioning](https://semver.org/lang/id/).
 
+## [1.0.3] - 2026-12-07
+
+### Diperbaiki
+
+- **Tata letak banner dirapikan** agar semua elemen sejajar dalam satu lebar:
+  - Garis horizontal, baris judul, dan kedua box menu kini memakai lebar yang
+    sama (60 kolom). Sebelumnya garis 50 kolom sementara box 58 sehingga
+    terlihat tidak rata.
+  - **Logo ditulis ulang** dengan font blok berukuran seragam. Logo lama
+    87–88 kolom sehingga berantakan di terminal sempit.
+  - Kata **"TOOLS" tidak lagi muncul dua kali** (dulu ada di logo dan di
+    subtitle sekaligus). Logo sekarang hanya `HERMES`; judul lengkap ada di
+    baris subtitle.
+  - `by NETMEDIA` ditempatkan di kanan baris terbawah logo, tidak lagi
+    menempel acak di tengah.
+- **Logo adaptif**: bila terminal lebih sempit dari logo, otomatis turun ke
+  satu baris teks biasa alih-alih terpotong.
+- Lebar tampilan dipusatkan pada satu konstanta (`BOX_W` / `RULE_W`) agar
+  perubahan ke depan tetap konsisten.
+- `_strip_ansi` yang hilang didefinisikan ulang (sempat menyebabkan
+  `NameError` saat menggambar box).
+
+### Catatan
+
+- Tidak ada perubahan pada cara kerja provider, config, atau file aturan.
+
 ## [1.0.2] - 2026-12-07
 
 ### Diperbaiki

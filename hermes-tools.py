@@ -23,7 +23,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 
 HOME = os.path.expanduser(os.environ.get("HERMES_HOME", "~/.hermes"))
 
@@ -58,6 +58,11 @@ def colorize(text):
 
 def out(msg=""):
     print(colorize(str(msg)))
+
+
+def _strip_ansi(text):
+    """Buang kode warna ANSI untuk menghitung lebar tampak sebuah string."""
+    return re.sub(r"\033\[[0-9;]*m", "", str(text))
 
 
 # ---------------------------------------------------------------------------
@@ -1372,12 +1377,70 @@ def update_menu():
 # Banner & main loop
 # ---------------------------------------------------------------------------
 
-def box(title, items, width=56):
+# Lebar tampilan dipusatkan di satu tempat agar garis, box, dan teks sejajar.
+BOX_W = 58          # lebar dalam box (tanpa border kiri/kanan)
+RULE_W = BOX_W + 2  # garis horizontal = lebar total box (border + isi)
+
+
+# Logo blok 5 baris. Dua varian: ukuran penuh dan ringkas, dipilih otomatis
+# sesuai lebar terminal agar tidak berantakan di layar sempit.
+_LOGO_GLYPHS = {
+    "H": ["██   ██", "██   ██", "███████", "██   ██", "██   ██"],
+    "E": ["███████", "██     ", "██████ ", "██     ", "███████"],
+    "R": ["██████ ", "██   ██", "██████ ", "██   ██", "██   ██"],
+    "M": ["██   ██", "███ ███", "██ █ ██", "██   ██", "██   ██"],
+    "S": ["███████", "██     ", "███████", "     ██", "███████"],
+    "T": ["███████", "   ██  ", "   ██  ", "   ██  ", "   ██  "],
+    "O": ["███████", "██   ██", "██   ██", "██   ██", "███████"],
+    "L": ["██     ", "██     ", "██     ", "██     ", "███████"],
+}
+
+
+def _logo_rows(text):
+    """Render teks jadi 5 baris blok; tiap kata di baris sendiri."""
+    rows = []
+    for w in text.split():
+        block = [""] * 5
+        for i, ch in enumerate(w):
+            g = _LOGO_GLYPHS.get(ch)
+            if not g:
+                continue
+            sep = "" if i == len(w) - 1 else " "
+            for r in range(5):
+                block[r] += g[r] + sep
+        rows.extend(b.rstrip() for b in block)
+    return rows
+
+
+def _term_width():
+    try:
+        return shutil.get_terminal_size((80, 24)).columns
+    except Exception:
+        return 80
+
+
+def logo(title, width=RULE_W, right_tag="by NETMEDIA"):
+    """Logo blok rata kiri; `right_tag` ditempel di kanan baris terakhir.
+
+    Bila terminal terlalu sempit untuk logo penuh, jatuh ke satu baris teks.
+    """
+    full = _logo_rows(title)
+    widest = max(len(r) for r in full)
+    if _term_width() < widest + len(right_tag) + 2:
+        return [title.rjust(0) + "  " + right_tag]
+
+    rows = list(full)
+    gap = max(2, width - len(rows[-1]) - len(right_tag))
+    rows[-1] = (rows[-1] + (" " * gap) + right_tag)[:width]
+    return rows
+
+
+def box(title, items, width=BOX_W):
     out(f"{B}╔{'═' * width}╗{X}")
     out(f"{B}║{X} {C}{title.ljust(width - 2)}{X} {B}║{X}")
     out(f"{B}╠{'═' * width}╣{X}")
     for it in items:
-        vis = len(re.sub(r"\033\[[0-9;]*m", "", it))
+        vis = len(_strip_ansi(it))
         out(f"{B}║{X} {W}{it}{' ' * max(0, width - 2 - vis)}{X} {B}║{X}")
     out(f"{B}╚{'═' * width}╝{X}")
 
@@ -1387,21 +1450,12 @@ def banner(state):
     t = get_timeout()
     n_mod = sum(len(pmodels(p)) for p in provs)
     new_ver = latest_available()
-    sep = "─" * 50
+    sep = "─" * RULE_W
     out()
-    out(f"{W} ██   ██ █████ ██████  ███    ███ █████ █████  ████████ ███████  ██████  ██     ███████{X}")
-    out(f"{W} ██   ██ ██    ██   ██ ████  ████ ██    ██        ██    ██    ██ ██    ██ ██     ██     {X}")
-    out(f"{W} ███████ █████ ██████  ██ ████ ██ █████ █████     ██    ██    ██ ██    ██ ██     ███████{X}")
-    out(f"{W} ██   ██ ██    ██   ██ ██  ██  ██ ██       ██     ██    ██    ██ ██    ██ ██         ██{X}")
-    out(f"{W} ██   ██ █████ ██   ██ ██      ██ █████ █████     ██    ███████  ██████  ███████ ███████{X}")
-    out()
-    out(f"{W}   ████████  ███████  ███████  ██     ███████       by NETMEDIA {X}")
-    out(f"{W}      ██    ██     ██ ██    ██ ██     ██     {X}")
-    out(f"{W}      ██    ██     ██ ██    ██ ██     ███████ {X}")
-    out(f"{W}      ██    ██     ██ ██    ██ ██         ██ {X}")
-    out(f"{W}      ██     ███████  ███████  ███████ ███████ {X}")
+    for line in logo("HERMES"):
+        out(f"{W}{line}{X}")
     out(f"{B}{sep}{X}")
-    out(f"{W}{'Hermes Tools — Unofficial Helper CLI'.center(50)}{X}")
+    out(f"{W}{'Hermes Tools — Unofficial Helper CLI'.center(RULE_W)}{X}")
     out(f"{B}{sep}{X}")
     out(f" {C}Host   :{X} {socket.gethostname()} (v{VERSION})")
     out(f" {C}Hermes :{X} {HOME}")
