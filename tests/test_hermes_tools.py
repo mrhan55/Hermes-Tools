@@ -229,7 +229,10 @@ class TestRulesDetection(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="ht-rules-")
-        self.home = os.path.join(self.tmp, "home")
+        # /tmp bisa berupa symlink di macOS (/var -> /private/var), jadi
+        # seluruh pembandingan path memakai bentuk yang sudah di-resolve.
+        self.tmp_real = os.path.realpath(self.tmp)
+        self.home = os.path.join(self.tmp_real, "home")
         os.makedirs(self.home, exist_ok=True)
         self.script = os.path.join(HERE, "..", "hermes-tools.py")
 
@@ -240,48 +243,48 @@ class TestRulesDetection(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("ht_rules", SCRIPT)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        mod.HOME = self.home
-        mod.SFILE = os.path.join(self.home, "settings.json")
-        mod.CFG = os.path.join(self.home, "config.yaml")
+        mod.HOME = os.path.realpath(self.home)
+        mod.SFILE = os.path.join(mod.HOME, "settings.json")
+        mod.CFG = os.path.join(mod.HOME, "config.yaml")
         old = os.getcwd()
-        os.chdir(cwd)
+        os.chdir(os.path.realpath(cwd))
         self.addCleanup(os.chdir, old)
         return mod
 
     def test_detects_lowercase_agents_md(self):
-        p = os.path.join(self.tmp, "agents.md")
+        p = os.path.join(self.tmp_real, "agents.md")
         with open(p, "w") as f:
             f.write("# agents.md\n")
-        m = self._load(self.tmp)
+        m = self._load(self.tmp_real)
         self.assertIn(p, m.find_rules())
 
     def test_detects_uppercase_agents_md(self):
-        p = os.path.join(self.tmp, "AGENTS.md")
+        p = os.path.join(self.tmp_real, "AGENTS.md")
         with open(p, "w") as f:
             f.write("# AGENTS.md\n")
-        m = self._load(self.tmp)
+        m = self._load(self.tmp_real)
         self.assertIn(p, m.find_rules())
 
     def test_detects_override_first(self):
         for name in ("AGENTS.override.md", "AGENTS.md", "agents.md"):
-            with open(os.path.join(self.tmp, name), "w") as f:
+            with open(os.path.join(self.tmp_real, name), "w") as f:
                 f.write(f"# {name}\n")
-        m = self._load(self.tmp)
+        m = self._load(self.tmp_real)
         found = m.find_rules()
-        self.assertEqual(len([p for p in found if p.startswith(self.tmp)]), 3)
+        self.assertEqual(len([p for p in found if p.startswith(self.tmp_real)]), 3)
 
     def test_finds_in_parent_directory(self):
-        sub = os.path.join(self.tmp, "proj", "src")
+        sub = os.path.join(self.tmp_real, "proj", "src")
         os.makedirs(sub)
-        p = os.path.join(self.tmp, "agents.md")
+        p = os.path.join(self.tmp_real, "agents.md")
         with open(p, "w") as f:
             f.write("# parent\n")
         m = self._load(sub)
         self.assertIn(p, m.find_rules(), "harus menemukan agents.md di direktori induk")
 
     def test_template_uses_lowercase_name(self):
-        p = os.path.join(self.tmp, "agents.md")
-        m = self._load(self.tmp)
+        p = os.path.join(self.tmp_real, "agents.md")
+        m = self._load(self.tmp_real)
         m.pick_new_rules = lambda: p
         import builtins
         orig = builtins.input

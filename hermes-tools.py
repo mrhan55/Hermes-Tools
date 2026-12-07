@@ -1061,9 +1061,19 @@ def _rules_files_in(directory):
     return found
 
 
+def _normalize(path):
+    """Samakan bentuk path: resolve symlink (macOS /var -> /private/var) + realpath.
+
+    Hermes sendiri memakai Path.resolve() saat memindai, jadi tool harus
+    membandingkan path dalam bentuk yang sama.
+    """
+    return os.path.realpath(os.path.abspath(os.path.expanduser(str(path))))
+
+
 def find_rules():
     """Semua file aturan yang ditemukan, diurutkan dari yang paling relevan."""
     found = []
+    seen = set()
     candidates = []
 
     # 1) Yang dicatat tool sebelumnya (termasuk custom path)
@@ -1078,8 +1088,9 @@ def find_rules():
     candidates.append(os.path.join(HOME, "agents.md"))
 
     for p in candidates:
-        ap = os.path.abspath(os.path.expanduser(str(p)))
-        if os.path.isfile(ap) and ap not in found:
+        ap = _normalize(p)
+        if os.path.isfile(ap) and ap not in seen:
+            seen.add(ap)
             found.append(ap)
     return found
 
