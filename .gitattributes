@@ -1,0 +1,19 @@
+# Normalisasi line ending lintas OS
+* text=auto eol=lf
+
+# Script shell harus LF
+*.sh text eol=lf
+
+# Python LF
+*.py text eol=lf
+
+# Dokumentasi LF
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+
+# Binary
+*.png binary
+*.jpg binary
+*.gif binary
