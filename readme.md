@@ -11,6 +11,36 @@ Versi Hermes dari [OpenCode-Tools](https://github.com/mrhan55/OpenCode-Tools) �
 | Aturan | `AGENTS.md` | `AGENTS.md`, `.hermes.md`, atau global `~/.hermes/AGENTS.md` |
 | Model | dict `models` | dict `models` + `model` default per provider |
 
+## Cara Update — Pengguna Baru & Lama
+
+Tidak perlu buka GitHub. Tool memeriksa versi baru sendiri.
+
+| Kamu | Yang dilakukan |
+| --- | --- |
+| **Pengguna baru** | Jalankan installer sekali — selalu memasang versi terbaru |
+| **Pengguna lama (v1.0.0+)** | Buka tool → pilih menu **`[U]`** → klik **Update sekarang** |
+| **Pengguna sangat lama (v0.x)** | Jalankan installer **sekali**, setelah itu bisa lewat menu `[U]` |
+
+Installer selalu mengambil file terbaru dari branch `main`:
+
+```bash
+curl -4fsSL https://raw.githubusercontent.com/mrhan55/Hermes-Tools/main/install.sh | bash
+```
+
+Saat ada versi baru, banner otomatis memberi tahu:
+
+```
+Host   : namahost (v1.0.0)
+Status : 5 Provider | 120 Model
+Update : versi 1.0.1 tersedia! Pilih [U] untuk memperbarui
+```
+
+Pilih `[U]`, lalu tinggal pilih **Update sekarang** atau **Nanti saja**.
+Data provider, API key, dan model **tidak tersentuh** — hanya file program yang
+diganti, dengan backup `.bak` otomatis.
+
+Rincian lengkap: [Update & Versi](#update--versi).
+
 ## Dukungan Sistem
 
 Satu perintah instalasi untuk semuanya — installer mendeteksi OS otomatis:
@@ -64,6 +94,92 @@ hermes-tools
 - **[U] Cek & pasang update:** memeriksa versi terbaru di repo. Bila ada, ditampilkan pilihan **Update sekarang** atau **Nanti saja**.
 - **Notifikasi otomatis:** banner menampilkan `Update : versi X.Y.Z tersedia!` begitu versi baru terdeteksi — tidak perlu membuka GitHub.
 - **CLI:** `hermes-tools --check-update` untuk cek saja (exit code `1` bila ada update) dan `hermes-tools --update` untuk memasang langsung.
+
+## Update & Versi
+
+Tidak perlu membuka GitHub untuk tahu ada versi baru. Tool memeriksanya sendiri.
+
+### Kalau kamu pengguna baru
+
+Cukup jalankan installer sekali:
+
+```bash
+curl -4fsSL https://raw.githubusercontent.com/mrhan55/Hermes-Tools/main/install.sh | bash
+hermes-tools
+```
+
+Installer selalu mengambil file terbaru dari branch `main`, jadi yang terpasang
+selalu versi terkini. Cek versi yang terpasang kapan saja:
+
+```bash
+hermes-tools --version
+```
+
+### Kalau kamu pengguna lama
+
+Perbarui **dari dalam tool** — tanpa clone, tanpa buka GitHub:
+
+```bash
+hermes-tools
+```
+
+Kalau ada versi baru, banner langsung memberi tahu:
+
+```
+Host   : namahost (v1.0.0)
+Status : 5 Provider | 120 Model
+Update : versi 1.0.1 tersedia! Pilih [U] untuk memperbarui
+```
+
+Pilih **`[U]`**, lalu tool menampilkan pilihan:
+
+```
+--- Cek Pembaruan ---
+Versi terpasang : v1.0.0
+Versi tersedia  : v1.0.1
+
+  [1] Update sekarang
+  [2] Nanti saja
+```
+
+Pilih **1** untuk memasang, atau **2** kalau mau menundanya. Tidak ada paksaan —
+tool akan mengingatkan lagi lain waktu.
+
+### Cara lain lewat terminal
+
+| Perintah | Fungsi |
+| --- | --- |
+| `hermes-tools` → `[U]` | Cek update, lalu pilih update atau tunda (interaktif) |
+| `hermes-tools --check-update` | Cek saja. Exit code `1` bila ada versi baru, `0` bila sudah terbaru |
+| `hermes-tools --update` | Langsung pasang versi terbaru |
+| `hermes-tools --version` | Tampilkan versi terpasang |
+
+Jalankan ulang installer juga tetap bisa, hasilnya sama:
+
+```bash
+curl -4fsSL https://raw.githubusercontent.com/mrhan55/Hermes-Tools/main/install.sh | bash
+```
+
+### Yang perlu diketahui
+
+- **Pembaruan dari v1.0.0 ke atas aman** — format `config.yaml`, nama variabel
+  `.env`, dan lokasi file tidak berubah. Tidak ada migrasi manual.
+- **Data kamu tidak tersentuh.** Update hanya mengganti file program; provider,
+  API key, dan model yang sudah dikonfigurasi tetap seperti sebelumnya.
+- **Versi lama disimpan** sebagai `hermes-tools.py.bak` sebelum diganti, jadi
+  selalu bisa dikembalikan bila ada masalah.
+- **Pergantian file bersifat atomik**, sehingga update yang terputus di tengah
+  (listrik mati, koneksi putus) tidak akan merusak instalasi.
+- **Tanpa internet tetap jalan.** Kalau pengecekan versi gagal, tool hanya
+  melewatinya dan tetap berfungsi normal — tidak ada error.
+- **Hasil cek versi di-cache 6 jam** agar banner tidak terus-menerus memanggil
+  jaringan. Pakai `--check-update` bila ingin memaksa cek ulang saat itu juga.
+
+### Riwayat versi
+
+Lihat [CHANGELOG.md](CHANGELOG.md) untuk rincian setiap rilis, atau
+[halaman Releases](https://github.com/mrhan55/Hermes-Tools/releases) untuk
+catatan pembaruan per versi.
 
 ### Rules Setting
 
