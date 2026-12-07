@@ -23,7 +23,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.0.4"
+VERSION = "1.0.5"
 
 HOME = os.path.expanduser(os.environ.get("HERMES_HOME", "~/.hermes"))
 
@@ -1360,9 +1360,26 @@ def self_update(auto=False):
     _UPDATE_CACHE["latest"] = latest
     out(f"{G}[OK] Berhasil diperbarui: v{VERSION} → v{latest}{X}")
     out(f"{D}    File lama disimpan: {target}.bak{X}")
-    if not auto:
-        out(f"{D}    Jalankan ulang tool untuk memakai versi baru.{X}")
+    out(f"{D}    Tekan Enter untuk memuat ulang dengan versi {latest}.{X}")
+    pause("\nTekan Enter untuk memuat ulang...")
+    restart_self(target)
     return True
+
+
+def restart_self(target=None):
+    """Jalankan ulang proses ini agar kode baru (hasil update) benar-benar dipakai.
+
+    Tanpa ini, program yang sedang berjalan tetap memakai kode lama di memori
+    sehingga banner masih menampilkan versi lama dan fitur baru belum aktif.
+    """
+    exe = target or os.path.realpath(__file__)
+    argv = [sys.executable, exe] + sys.argv[1:]
+    try:
+        os.execv(sys.executable, argv)
+    except Exception as e:
+        out(f"{Y}[!] Gagal memuat ulang otomatis ({e}).{X}")
+        out(f"{D}    Tutup lalu jalankan lagi: {exe}{X}")
+        return False
 
 
 def update_menu():

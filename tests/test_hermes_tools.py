@@ -270,6 +270,32 @@ class TestScreenControl(unittest.TestCase):
         finally:
             builtins.input = orig
 
+    def test_restart_self_uses_execv(self):
+        """restart_self harus memanggil os.execv dengan interpreter + path tool."""
+        mod = self._load()
+        calls = []
+        orig = mod.os.execv
+        mod.os.execv = lambda exe, argv: calls.append((exe, argv))
+        try:
+            mod.restart_self("/usr/local/bin/hermes-tools")
+        finally:
+            mod.os.execv = orig
+        self.assertEqual(len(calls), 1)
+        exe, argv = calls[0]
+        self.assertEqual(exe, sys.executable)
+        self.assertEqual(argv[0], sys.executable)
+        self.assertEqual(argv[1], "/usr/local/bin/hermes-tools")
+
+    def test_restart_self_handles_failure(self):
+        """Bila execv gagal, beri pesan dan kembalikan False (tidak crash)."""
+        mod = self._load()
+        orig = mod.os.execv
+        mod.os.execv = lambda *a: (_ for _ in ()).throw(OSError("boom"))
+        try:
+            self.assertFalse(mod.restart_self("/tmp/x"))
+        finally:
+            mod.os.execv = orig
+
 
 class TestRulesDetection(unittest.TestCase):
     """Deteksi file aturan harus mengikuti konvensi Hermes (termasuk agents.md huruf kecil)."""

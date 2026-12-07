@@ -4,6 +4,26 @@ Semua perubahan penting pada proyek ini didokumentasikan di file ini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan
 [Semantic Versioning](https://semver.org/lang/id/).
 
+## [1.0.5] - 2026-12-07
+
+### Diperbaiki
+
+- **Setelah update, tool tetap memakai versi lama di memori.** Proses yang
+  sedang berjalan masih menjalankan kode v1.0.3, sehingga banner tetap
+  menampilkan versi lama dan fitur baru (auto-clear) belum aktif — persis
+  seperti yang dilaporkan: `Host : Hermes-Agent (v1.0.3)` padahal update ke
+  v1.0.4 sudah "berhasil".
+- Sekarang setelah unduhan selesai muncul jeda `Tekan Enter untuk memuat ulang`
+  (sama seperti menu [1], [2], dan [7]), lalu proses **menjalankan ulang
+  dirinya sendiri** lewat `os.execv` sehingga versi baru langsung dipakai.
+- Bila `execv` gagal (mis. interpreter hilang), ditampilkan pesan dan perintah
+  manual — tidak crash.
+
+### Catatan
+
+- 2 test baru untuk `restart_self` (memanggil `execv` dengan argumen benar, dan
+  menangani kegagalan). Total 28 test.
+
 ## [1.0.4] - 2026-12-07
 
 ### Ditambahkan
