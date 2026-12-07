@@ -4,6 +4,26 @@ Semua perubahan penting pada proyek ini didokumentasikan di file ini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan
 [Semantic Versioning](https://semver.org/lang/id/).
 
+## [1.0.6] - 2026-12-07
+
+### Diperbaiki
+
+- **Setelah update, layar kosong lalu kembali ke menu versi lama.** Dua sebab:
+  1. `update_menu()` hanya memanggil `self_update()` lalu kembali ke menu loop,
+     sehingga proses tetap memakai kode lama di memori. Sekarang `self_update()`
+     yang mengurus jeda Enter + restart ke versi baru.
+  2. Bila stdin habis, `input()` di menu utama melempar `EOFError` dan proses
+     mati tanpa pesan — tampak seperti "hilang begitu saja". Sekarang
+     `EOFError` ditangani dan tool keluar dengan rapi.
+- Alur update kini utuh: log unduhan tetap terlihat → `Tekan Enter untuk memuat
+  ulang` → proses restart → **banner versi baru muncul**.
+- Pesan "sudah versi terbaru", "update ditunda", dan "pilihan tidak valid" juga
+  berhenti sejenak agar terbaca sebelum layar dibersihkan.
+
+### Catatan
+
+- 2 test baru: penanganan `EOFError` dan `restart_self`. Total 30 test.
+
 ## [1.0.5] - 2026-12-07
 
 ### Diperbaiki

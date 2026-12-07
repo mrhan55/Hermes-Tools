@@ -78,7 +78,7 @@ hermes-tools
 > Instalasi manual juga bisa: unduh `hermes-tools.py`, `chmod +x`, lalu jalankan.
 > Set `HERMES_HOME` bila instalasi Hermes berada di folder selain `~/.hermes`.
 
-## Fitur Utama (v1.0.5)
+## Fitur Utama (v1.0.6)
 
 ### CPS (Custom Provider Setting)
 

@@ -23,7 +23,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.0.5"
+VERSION = "1.0.6"
 
 HOME = os.path.expanduser(os.environ.get("HERMES_HOME", "~/.hermes"))
 
@@ -1394,6 +1394,7 @@ def update_menu():
             out(f"{R}[ERR] Tidak bisa cek versi. Periksa koneksi internet.{X}")
         else:
             out(f"{G}[OK] Kamu sudah memakai versi terbaru (v{VERSION}).{X}")
+        pause()
         return
 
     out(f"Versi tersedia  : {Y}v{latest}{X}")
@@ -1403,10 +1404,13 @@ def update_menu():
     raw = input("Pilih [1-2 / 0 kembali]: ").strip().lower()
     if raw in BACK or raw == "2":
         out(f"{D}Update ditunda. Kamu akan diingatkan lagi lain waktu.{X}")
+        pause()
         return
     if raw != "1":
         out(f"{R}[!] Pilihan tidak valid, update dibatalkan.{X}")
+        pause()
         return
+    # self_update() menangani jeda Enter + restart ke versi baru sendiri.
     self_update()
 
 
@@ -1565,7 +1569,12 @@ def main():
             return 1
         clear_screen()
         banner(state)
-        c = input(f"{Y}Pilih menu [A, E, U, 0-9]: {X}").strip().lower()
+        try:
+            c = input(f"{Y}Pilih menu [A, E, U, 0-9]: {X}").strip().lower()
+        except EOFError:
+            # stdin habis (mis. pipa/terminal ditutup) — keluar dengan rapi.
+            out()
+            return 0
         provs = state["providers"]
         try:
             if c == "a":
