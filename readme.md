@@ -45,7 +45,7 @@ hermes-tools
 > Instalasi manual juga bisa: unduh `hermes-tools.py`, `chmod +x`, lalu jalankan.
 > Set `HERMES_HOME` bila instalasi Hermes berada di folder selain `~/.hermes`.
 
-## Fitur Utama (v1.0.0)
+## Fitur Utama (v1.0.1)
 
 ### CPS (Custom Provider Setting)
 
@@ -58,6 +58,12 @@ hermes-tools
 - **[7] Lihat Daftar Provider & Model:** menampilkan provider, mode, URL, nama variabel key, status key di `.env`, model default, dan seluruh model.
 - **[8] Set Model Default Provider:** memilih `model` default per provider, plus petunjuk perintah untuk menjadikannya model sesi.
 - **Error Log:** kegagalan sinkronisasi dicatat ke `~/.hermes/hermes-tools.log`.
+
+### Update Mandiri
+
+- **[U] Cek & pasang update:** memeriksa versi terbaru di repo. Bila ada, ditampilkan pilihan **Update sekarang** atau **Nanti saja**.
+- **Notifikasi otomatis:** banner menampilkan `Update : versi X.Y.Z tersedia!` begitu versi baru terdeteksi — tidak perlu membuka GitHub.
+- **CLI:** `hermes-tools --check-update` untuk cek saja (exit code `1` bila ada update) dan `hermes-tools --update` untuk memasang langsung.
 
 ### Rules Setting
 

@@ -23,7 +23,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 HOME = os.path.expanduser(os.environ.get("HERMES_HOME", "~/.hermes"))
 
@@ -1143,6 +1143,145 @@ def rules_edit():
 
 
 # ---------------------------------------------------------------------------
+# Update mandiri (cek versi terbaru + pasang)
+# ---------------------------------------------------------------------------
+
+UPDATE_URL = (
+    os.environ.get("HERMES_TOOLS_UPDATE_URL")
+    or "https://raw.githubusercontent.com/mrhan55/Hermes-Tools/main/hermes-tools.py"
+)
+UPDATE_INSTALLER = (
+    "https://raw.githubusercontent.com/mrhan55/Hermes-Tools/main/install.sh"
+)
+
+# Cache hasil cek versi agar banner tidak menembak jaringan tiap render.
+_UPDATE_CACHE = {"checked_at": 0.0, "latest": None}
+UPDATE_CACHE_TTL = 6 * 3600  # detik
+
+
+def _parse_version(text):
+    """'1.0.0' -> (1, 0, 0); None bila tidak bisa diparse."""
+    m = re.search(r"(\d+)\.(\d+)\.(\d+)", str(text or ""))
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def fetch_latest_version(force=False):
+    """Ambil nomor versi terbaru dari repo.
+
+    Hasil di-cache selama UPDATE_CACHE_TTL agar banner tidak memanggil jaringan
+    terus-menerus. Mengembalikan None bila gagal (offline/rate limit) — kegagalan
+    jaringan tidak pernah dianggap error.
+    """
+    now = time.time()
+    if not force and (now - _UPDATE_CACHE["checked_at"]) < UPDATE_CACHE_TTL:
+        return _UPDATE_CACHE["latest"]
+    latest = None
+    try:
+        req = urllib.request.Request(
+            UPDATE_URL,
+            headers={"User-Agent": f"hermes-tools/{VERSION}", "Cache-Control": "no-cache"},
+        )
+        with urllib.request.urlopen(req, timeout=min(get_timeout(), 15)) as r:
+            head = r.read(8192).decode("utf-8", "replace")
+        m = re.search(r'VERSION\s*=\s*["\']([^"\']+)["\']', head)
+        if m:
+            latest = m.group(1)
+    except Exception:
+        latest = None
+    _UPDATE_CACHE["checked_at"] = now
+    _UPDATE_CACHE["latest"] = latest
+    return latest
+
+
+def latest_available(force=False):
+    """Versi lebih baru yang tersedia, atau None bila sudah terbaru/tak diketahui."""
+    latest = fetch_latest_version(force=force)
+    if not latest:
+        return None
+    cur_v, new_v = _parse_version(VERSION), _parse_version(latest)
+    if not (cur_v and new_v):
+        return None
+    return latest if new_v > cur_v else None
+
+
+def self_update(auto=False):
+    """Unduh versi terbaru lalu ganti file yang sedang berjalan (atomik)."""
+    target = os.path.realpath(__file__)
+    latest = fetch_latest_version(force=True)
+    if not latest:
+        out(f"{R}[ERR] Tidak bisa mengambil versi terbaru. Cek koneksi internet.{X}")
+        return False
+    cur, new = _parse_version(VERSION), _parse_version(latest)
+    if cur and new and new <= cur:
+        out(f"{G}[OK] Sudah versi terbaru (v{VERSION}). Tidak ada yang diubah.{X}")
+        return True
+
+    out(f"{C}[*] Mengunduh v{latest} ...{X}")
+    try:
+        req = urllib.request.Request(
+            UPDATE_URL, headers={"User-Agent": f"hermes-tools/{VERSION}"}
+        )
+        with urllib.request.urlopen(req, timeout=get_timeout()) as r:
+            body = r.read()
+        if not body or b"VERSION" not in body:
+            out(f"{R}[ERR] Unduhan tidak valid (file kosong/rusak). Dibatalkan.{X}")
+            return False
+        tmp = target + ".new"
+        with open(tmp, "wb") as f:
+            f.write(body)
+        os.chmod(tmp, 0o755)
+        shutil.copy2(target, target + ".bak")
+        os.replace(tmp, target)
+    except PermissionError:
+        out(f"{R}[ERR] Tidak punya izin menulis ke {target}.{X}")
+        out(f"{D}    Jalankan ulang installer (butuh sudo):{X}")
+        out(f"{D}    curl -4fsSL {UPDATE_INSTALLER} | bash{X}")
+        return False
+    except Exception as e:
+        out(f"{R}[ERR] Gagal update: {type(e).__name__}: {e}{X}")
+        try:
+            os.remove(target + ".new")
+        except OSError:
+            pass
+        return False
+
+    _UPDATE_CACHE["latest"] = latest
+    out(f"{G}[OK] Berhasil diperbarui: v{VERSION} → v{latest}{X}")
+    out(f"{D}    File lama disimpan: {target}.bak{X}")
+    if not auto:
+        out(f"{D}    Jalankan ulang tool untuk memakai versi baru.{X}")
+    return True
+
+
+def update_menu():
+    """Menu [U]: cek update, lalu tawarkan pasang atau tunda."""
+    out(f"\n{C}--- Cek Pembaruan ---{X}")
+    out(f"Versi terpasang : {W}v{VERSION}{X}")
+    out(f"{D}Menghubungi server...{X}")
+    latest = latest_available(force=True)
+
+    if latest is None:
+        if fetch_latest_version(force=False) is None:
+            out(f"{R}[ERR] Tidak bisa cek versi. Periksa koneksi internet.{X}")
+        else:
+            out(f"{G}[OK] Kamu sudah memakai versi terbaru (v{VERSION}).{X}")
+        return
+
+    out(f"Versi tersedia  : {Y}v{latest}{X}")
+    out("")
+    out("  [1] Update sekarang")
+    out("  [2] Nanti saja")
+    raw = input("Pilih [1-2 / 0 kembali]: ").strip().lower()
+    if raw in BACK or raw == "2":
+        out(f"{D}Update ditunda. Kamu akan diingatkan lagi lain waktu.{X}")
+        return
+    if raw != "1":
+        out(f"{R}[!] Pilihan tidak valid, update dibatalkan.{X}")
+        return
+    self_update()
+
+
+# ---------------------------------------------------------------------------
 # Banner & main loop
 # ---------------------------------------------------------------------------
 
@@ -1160,6 +1299,7 @@ def banner(state):
     provs = state["providers"]
     t = get_timeout()
     n_mod = sum(len(pmodels(p)) for p in provs)
+    new_ver = latest_available()
     sep = "─" * 58
     out()
     out(f"{W}  █ █ █ █▀▀▀ █▀▀█ █▀▄▀█ █▀▀ █▀▀  ▀█▀ █▀▀█ █▀▀█ █     █▀▀{X}")
@@ -1171,6 +1311,8 @@ def banner(state):
     out(f" {C}Host   :{X} {socket.gethostname()} (v{VERSION})")
     out(f" {C}Hermes :{X} {HOME}")
     out(f" {C}Status :{X} {len(provs)} Provider | {n_mod} Model")
+    if new_ver:
+        out(f" {Y}Update : versi {new_ver} tersedia! Pilih [U] untuk memperbarui{X}")
     out(f"{B}{sep}{X}")
     box("CPS (Custom Provider Setting)", [
         f"[A] Atur Timeout Sync (Aktif: {Y}{t}s{W})",
@@ -1186,6 +1328,7 @@ def banner(state):
     box("Rules Setting (AGENTS.md / .hermes.md)", [
         "[9] Pasang file aturan (pengguna baru)",
         "[E] Edit file aturan (auto-cek editor)",
+        "[U] Cek & pasang update",
         "[0] Keluar",
     ])
 
@@ -1201,11 +1344,13 @@ def main():
             out(f"{R}[ERR] Gagal membaca {CFG}: {e}{X}")
             return 1
         banner(state)
-        c = input(f"{Y}Pilih menu [A, E, 0-9]: {X}").strip().lower()
+        c = input(f"{Y}Pilih menu [A, E, U, 0-9]: {X}").strip().lower()
         provs = state["providers"]
         try:
             if c == "a":
                 set_timeout()
+            elif c == "u":
+                update_menu()
             elif c == "1":
                 changed = False
                 for p in list(provs):
@@ -1244,10 +1389,21 @@ def main():
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
+    argv = sys.argv[1:]
+    if argv and argv[0] in ("-h", "--help"):
         out(__doc__)
         sys.exit(0)
-    if len(sys.argv) > 1 and sys.argv[1] in ("-V", "--version"):
+    if argv and argv[0] in ("-V", "--version"):
         out(f"hermes-tools {VERSION}")
+        sys.exit(0)
+    if argv and argv[0] in ("-u", "--update", "update"):
+        sys.exit(0 if self_update() else 1)
+    if argv and argv[0] in ("-c", "--check-update", "check-update"):
+        latest = latest_available(force=True)
+        if latest:
+            out(f"Versi baru tersedia: v{latest} (terpasang v{VERSION})")
+            sys.exit(1)
+        out(f"Sudah versi terbaru (v{VERSION})"
+            if fetch_latest_version() else "Tidak bisa cek versi (offline?)")
         sys.exit(0)
     sys.exit(main() or 0)
