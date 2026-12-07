@@ -1382,37 +1382,34 @@ BOX_W = 58          # lebar dalam box (tanpa border kiri/kanan)
 RULE_W = BOX_W + 2  # garis horizontal = lebar total box (border + isi)
 
 
-# Logo blok 3 baris (gaya ringkas). Dipilih otomatis versi penuh atau satu
-# baris teks sesuai lebar terminal agar tidak terpotong.
+# Logo blok 5 baris, seluruhnya memakai ██ penuh supaya tepi rata dan tidak
+# pecah seperti campuran blok setengah (▀/▄).
 _LOGO_GLYPHS = {
-    "A": [" ▄▀▀▀▄ ", "█▀▀▀█ ", "█   █ "],
-    "C": ["▄▀▀▀▀", "█     ", " ▀▀▀▀▀"],
-    "D": ["█▀▀▀▄ ", "█   █ ", "█▄▄▄▀ "],
-    "E": ["█▀▀▀▀", "█▀▀▀ ", "█▄▄▄▄"],
-    "H": ["█   █ ", "█▀▀▀█ ", "█   █ "],
-    "L": ["█     ", "█     ", "█▄▄▄▄ "],
-    "M": ["█▄ ▄█ ", "█ ▀ █ ", "█   █ "],
-    "O": ["▄▀▀▀▄ ", "█   █ ", "▀▄▄▄▀ "],
-    "R": ["█▀▀▀▄ ", "█▄▄▀  ", "█  ▀▄ "],
-    "S": ["▀▀▀▀▀", "▀▀▀▀▄", "▄▄▄▄▀"],
-    "T": ["▀█▀▀▀ ", " █    ", " █▄▄▄▄"],
+    "H": ["██   ██", "██   ██", "███████", "██   ██", "██   ██"],
+    "E": ["███████", "██     ", "██████ ", "██     ", "███████"],
+    "R": ["██████ ", "██   ██", "██████ ", "██   ██", "██   ██"],
+    "M": ["██   ██", "███ ███", "██ █ ██", "██   ██", "██   ██"],
+    "S": ["███████", "██     ", "███████", "     ██", "███████"],
+    "T": ["███████", "   █   ", "   █   ", "   █   ", "   █   "],
+    "O": ["███████", "██   ██", "██   ██", "██   ██", "███████"],
+    "L": ["██     ", "██     ", "██     ", "██     ", "███████"],
 }
 
 
 def _logo_rows(text):
-    """Render teks jadi 3 baris blok; tiap kata di baris sendiri."""
+    """Render teks jadi blok 5 baris; tiap kata dipisah 1 baris kosong."""
     rows = []
     for w in text.split():
-        block = ["", "", ""]
+        block = [""] * 5
         for i, ch in enumerate(w):
             g = _LOGO_GLYPHS.get(ch)
             if not g:
                 continue
             sep = "" if i == len(w) - 1 else " "
-            for r in range(3):
+            for r in range(5):
                 block[r] += g[r] + sep
         rows.extend(b.rstrip() for b in block)
-        rows.append("")  # baris kosong pemisah antar-kata
+        rows.append("")  # 1 baris kosong antar kata
     while rows and rows[-1] == "":
         rows.pop()
     return rows
@@ -1426,18 +1423,18 @@ def _term_width():
 
 
 def logo(title, width=RULE_W, right_tag="by NETMEDIA"):
-    """Logo blok rata kiri; `right_tag` ditempel di kanan baris terakhir.
+    """Logo blok rata kiri; `right_tag` di kanan baris terbawah huruf terakhir.
 
     Bila terminal terlalu sempit untuk logo penuh, jatuh ke satu baris teks.
     """
     full = _logo_rows(title)
     widest = max(len(r) for r in full)
     if _term_width() < widest + len(right_tag) + 2:
-        return [title.rjust(0) + "  " + right_tag]
+        return [title + "  " + right_tag]
 
     rows = list(full)
     gap = max(2, width - len(rows[-1]) - len(right_tag))
-    rows[-1] = (rows[-1] + (" " * gap) + right_tag)[:width]
+    rows[-1] = rows[-1] + (" " * gap) + right_tag
     return rows
 
 
