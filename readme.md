@@ -91,6 +91,30 @@ hermes-tools
 - **[7] Lihat Daftar Provider & Model:** menampilkan provider, mode, URL, nama variabel key, status key di `.env`, model default, dan seluruh model.
 - **[8] Set Model Default Provider:** memilih `model` default per provider, plus petunjuk perintah untuk menjadikannya model sesi.
 - **Error Log:** kegagalan sinkronisasi dicatat ke `~/.hermes/hermes-tools.log`.
+- **Auto-clear & jeda baca:** layar dibersihkan tiap kembali ke menu supaya output tidak menumpuk. Menu **[1]** dan **[2]** berhenti sejenak (`Tekan Enter ...`) agar log hasil sync sempat dibaca, sama seperti menu **[7]**. Lihat [Auto-Clear Layar](#auto-clear-layar).
+
+### Auto-Clear Layar
+
+Menu utama dibersihkan setiap kali digambar ulang, jadi output dari eksekusi
+sebelumnya tidak menumpuk dan banner tidak terdorong keluar layar.
+
+**Mematikan auto-clear** bila tidak diinginkan:
+
+```bash
+# khusus satu kali jalan
+HERMES_TOOLS_NO_CLEAR=1 hermes-tools
+
+# atau lewat NO_COLOR (sekaligus mematikan warna)
+NO_COLOR=1 hermes-tools
+
+# permanen untuk sesi shell
+export HERMES_TOOLS_NO_CLEAR=1
+hermes-tools
+```
+
+Auto-clear juga **otomatis tidak aktif** saat output dialihkan ke pipe atau file,
+misalnya `hermes-tools > log.txt`, supaya berkas log tetap utuh tanpa karakter
+escape.
 
 ### Update Mandiri
 
