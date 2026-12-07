@@ -1382,22 +1382,24 @@ BOX_W = 58          # lebar dalam box (tanpa border kiri/kanan)
 RULE_W = BOX_W + 2  # garis horizontal = lebar total box (border + isi)
 
 
-# Logo pixel 3-baris memakai Unicode Block Elements (U+2588 █, U+2580 ▀,
-# U+2584 ▄). Tiap huruf 5 kolom x 3 baris, jarak 1 spasi.
-#   HERMES = (6x5)+5 = 35 kolom
-#   TOOLS  = (5x5)+4 = 29 kolom
-# Baris terakhir "TOOLS + by NETMEDIA" = 42 kolom, muat di terminal <80 kolom.
+# Logo pixel 3-baris. Glyph diambil dari font OpenCode-Tools (yang sudah
+# terbukti rapi) lalu dilengkapi H/M/R dengan pola yang sama, supaya bentuk
+# T, S, O, L, E konsisten. Tiap huruf 6 kolom, jarak 1 spasi.
 _LOGO_GLYPHS = {
-    "H": ["█   █", "█▀▀▀█", "█   █"],
+    "C": ["▄▀▀▀▀", "█    ", "▀▄▄▄▄"],
+    "D": ["█▀▀▀▄", "█   █", "█▄▄▄▀"],
     "E": ["█▀▀▀▀", "█▀▀▀ ", "█▄▄▄▄"],
-    "R": ["█▀▀▀▄", "█▄▄▀ ", "█  ▀▄"],
-    "M": ["█▄ ▄█", "█ ▀ █", "█   █"],
-    "S": ["▀▀▀▀▀", "▀▀▀▀▄", "▄▄▄▄▀"],
-    "T": ["▀█▀▀▀", " █   ", " █▄▄▄"],
-    "O": ["▄▀▀▀▄", "█   █", "▀▄▄▄▀"],
+    "H": ["█   █", "█▀▀▀█", "█   █"],
     "L": ["█    ", "█    ", "█▄▄▄▄"],
+    "M": ["█▄ ▄█", "█ ▀ █", "█   █"],
+    "N": ["█▄  █", "█ ▀▄█", "█   █"],
+    "O": ["▄▀▀▀▄", "█   █", "▀▄▄▄▀"],
+    "P": ["█▀▀▀▄", "█▄▄▄▀", "█    "],
+    "R": ["█▀▀▀▄", "█▄▄▀ ", "█  ▀▄"],
+    "S": ["▄▀▀▀▀", "▀▀▀▄▄", "▄▄▄▄▀"],
+    "T": ["▀▀▀▀▀", "  █  ", "  █  "],
 }
-LOGO_CX, LOGO_CY = 5, 3
+LOGO_CY = 3
 
 
 def _logo_rows(text):
@@ -1409,6 +1411,7 @@ def _logo_rows(text):
             g = _LOGO_GLYPHS.get(ch)
             if not g:
                 continue
+            # Glyph sudah 6 kolom; separator 1 spasi, kecuali huruf terakhir.
             sep = "" if i == len(w) - 1 else " "
             for r in range(LOGO_CY):
                 block[r] += g[r] + sep
