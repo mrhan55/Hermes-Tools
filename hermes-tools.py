@@ -579,7 +579,13 @@ def mask(k):
 # UI helpers
 # ---------------------------------------------------------------------------
 
-def list_p(provs):
+def list_p(provs, show_detail=False):
+    """Daftar provider ringkas: satu baris per provider.
+
+    Format sengaja dibuat pendek (mirip OpenCode-Tools) supaya tidak melipat
+    di terminal sempit: nama, mode, URL, key yang sudah dimaskir, jumlah model.
+    Detail model & default ditampilkan terpisah lewat `show_detail` atau menu [7].
+    """
     if not provs:
         out("\nBelum ada custom provider.")
         return []
@@ -589,10 +595,21 @@ def list_p(provs):
         pid = pname(p)
         names.append(pid)
         md = "Custom" if get_pmode(pid).get("mode") == "custom" else "Auto"
-        key_name = p.get("key_env") or ("config.api_key" if p.get("api_key") else "-")
+        key_val = resolve_key(p)
+        key_txt = mask(key_val) if key_val else "-"
         active = "*" if p.get("model") else " "
+        n = len(pmodels(p))
         out(f" {active}{i}. {pid} [{md}] | {p.get('base_url', '-')} | "
-            f"key: {key_name} | {len(pmodels(p))} model | default: {p.get('model', '-')}")
+            f"Key: {key_txt} | {n} model")
+        if show_detail:
+            dflt = p.get("model") or "-"
+            out(f"      default: {dflt}")
+            ms = list(pmodels(p).keys())
+            if ms:
+                # Tampilkan model dalam beberapa kolom agar tidak memanjang ke bawah
+                preview = ms[:6]
+                more = "" if len(ms) <= 6 else f" (+{len(ms) - 6} lainnya)"
+                out(f"      model  : {', '.join(preview)}{more}")
     return names
 
 
@@ -754,28 +771,15 @@ def sync_pid(state, pid, force_prompt=True):
 
 
 def detail_p(provs):
+    """Menu [7]: daftar provider dengan format sama seperti pick_p, plus detail.
+
+    Memakai list_p yang sama supaya tampilan konsisten di menu 2, 7, dan 8.
+    """
     if not provs:
         out("\nBelum ada custom provider.")
         input("\nTekan Enter untuk kembali ke menu utama...")
         return
-    env = read_env()
-    for idx, p in enumerate(provs, 1):
-        pid = pname(p)
-        md = "Custom" if get_pmode(pid).get("mode") == "custom" else "Auto"
-        ke = p.get("key_env", "-")
-        keyval = env.get(ke, "") if ke != "-" else p.get("api_key", "")
-        out(f"\n{C}[{idx}] {pid} [{md}]{X}")
-        out(f"    base_url   : {p.get('base_url', '-')}")
-        out(f"    api_mode   : {p.get('api_mode', '-')}")
-        out(f"    key_env    : {ke}  ({mask(keyval) if keyval else 'TIDAK ADA DI .env'})")
-        out(f"    model      : {p.get('model', '-')}")
-        ms = list(pmodels(p).keys())
-        if not ms:
-            out("    (Belum ada model, silakan Sync dulu)")
-        else:
-            for i, m in enumerate(ms, 1):
-                star = "*" if m == p.get("model") else " "
-                out(f"    {i:>3}. {star} {m}")
+    list_p(provs, show_detail=True)
     input("\nTekan Enter untuk kembali ke menu utama...")
 
 
