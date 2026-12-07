@@ -1382,31 +1382,35 @@ BOX_W = 58          # lebar dalam box (tanpa border kiri/kanan)
 RULE_W = BOX_W + 2  # garis horizontal = lebar total box (border + isi)
 
 
-# Logo blok 5 baris, seluruhnya memakai ██ penuh supaya tepi rata dan tidak
-# pecah seperti campuran blok setengah (▀/▄).
+# Logo pixel 3-baris memakai Unicode Block Elements (U+2588 █, U+2580 ▀,
+# U+2584 ▄). Tiap huruf 5 kolom x 3 baris, jarak 1 spasi.
+#   HERMES = (6x5)+5 = 35 kolom
+#   TOOLS  = (5x5)+4 = 29 kolom
+# Baris terakhir "TOOLS + by NETMEDIA" = 42 kolom, muat di terminal <80 kolom.
 _LOGO_GLYPHS = {
-    "H": ["██   ██", "██   ██", "███████", "██   ██", "██   ██"],
-    "E": ["███████", "██     ", "██████ ", "██     ", "███████"],
-    "R": ["██████ ", "██   ██", "██████ ", "██   ██", "██   ██"],
-    "M": ["██   ██", "███ ███", "██ █ ██", "██   ██", "██   ██"],
-    "S": ["███████", "██     ", "███████", "     ██", "███████"],
-    "T": ["███████", "   █   ", "   █   ", "   █   ", "   █   "],
-    "O": ["███████", "██   ██", "██   ██", "██   ██", "███████"],
-    "L": ["██     ", "██     ", "██     ", "██     ", "███████"],
+    "H": ["█   █", "█▀▀▀█", "█   █"],
+    "E": ["█▀▀▀▀", "█▀▀▀ ", "█▄▄▄▄"],
+    "R": ["█▀▀▀▄", "█▄▄▀ ", "█  ▀▄"],
+    "M": ["█▄ ▄█", "█ ▀ █", "█   █"],
+    "S": ["▀▀▀▀▀", "▀▀▀▀▄", "▄▄▄▄▀"],
+    "T": ["▀█▀▀▀", " █   ", " █▄▄▄"],
+    "O": ["▄▀▀▀▄", "█   █", "▀▄▄▄▀"],
+    "L": ["█    ", "█    ", "█▄▄▄▄"],
 }
+LOGO_CX, LOGO_CY = 5, 3
 
 
 def _logo_rows(text):
-    """Render teks jadi blok 5 baris; tiap kata dipisah 1 baris kosong."""
+    """Render teks jadi blok 3 baris; tiap kata dipisah 1 baris kosong."""
     rows = []
     for w in text.split():
-        block = [""] * 5
+        block = [""] * LOGO_CY
         for i, ch in enumerate(w):
             g = _LOGO_GLYPHS.get(ch)
             if not g:
                 continue
             sep = "" if i == len(w) - 1 else " "
-            for r in range(5):
+            for r in range(LOGO_CY):
                 block[r] += g[r] + sep
         rows.extend(b.rstrip() for b in block)
         rows.append("")  # 1 baris kosong antar kata
@@ -1422,19 +1426,16 @@ def _term_width():
         return 80
 
 
-def logo(title, width=RULE_W, right_tag="by NETMEDIA"):
-    """Logo blok rata kiri; `right_tag` di kanan baris terbawah huruf terakhir.
+def logo(title, width=0, right_tag="by NETMEDIA"):
+    """Logo pixel 3-baris rata kiri; `right_tag` di kanan baris terbawah.
 
-    Bila terminal terlalu sempit untuk logo penuh, jatuh ke satu baris teks.
+    Sesuai panduan: tepat 2 spasi setelah huruf terakhir, bukan dijejalkan
+    ke ujung kanvas — sehingga lebar baris bawah = lebar TOOLS + 2 + tag.
     """
-    full = _logo_rows(title)
-    widest = max(len(r) for r in full)
-    if _term_width() < widest + len(right_tag) + 2:
-        return [title + "  " + right_tag]
-
-    rows = list(full)
-    gap = max(2, width - len(rows[-1]) - len(right_tag))
-    rows[-1] = rows[-1] + (" " * gap) + right_tag
+    rows = _logo_rows(title)
+    if not rows:
+        return []
+    rows[-1] = rows[-1] + "  " + right_tag
     return rows
 
 
