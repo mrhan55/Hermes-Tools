@@ -75,7 +75,7 @@ hermes-tools
 > Instalasi manual juga bisa: unduh `hermes-tools.py`, `chmod +x`, lalu jalankan.
 > Set `HERMES_HOME` bila instalasi Hermes berada di folder selain `~/.hermes`.
 
-## Fitur Utama (v1.0.1)
+## Fitur Utama (v1.0.2)
 
 ### CPS (Custom Provider Setting)
 
@@ -183,8 +183,21 @@ catatan pembaruan per versi.
 
 ### Rules Setting
 
-- **[9] Pasang file aturan (pengguna baru):** membuat template di global (`~/.hermes/AGENTS.md`), folder saat ini, `.hermes.md`, atau custom path.
-- **[E] Edit file aturan (auto-cek editor):** mencari file aturan yang ada (termasuk custom path), memilih editor (`$EDITOR` → `nano` → `vim` → `vi`), dan memasang `nano` otomatis sesuai OS bila belum ada.
+- **[9] Pasang file aturan (pengguna baru):** membuat template di Home (`~/agents.md`), folder saat ini, `~/AGENTS.md`, atau custom path.
+- **[E] Edit file aturan (auto-cek editor):** mencari file aturan yang ada, memilih editor (`$EDITOR` → `nano` → `vim` → `vi`), dan memasang `nano` otomatis sesuai OS bila belum ada.
+
+Hermes membaca **tiga nama** file aturan, dan tool ini memindai semuanya:
+
+| Nama file | Prioritas |
+| --- | --- |
+| `AGENTS.override.md` | 1 (menang bila ada) |
+| `AGENTS.md` | 2 |
+| `agents.md` | 3 |
+
+Pemindaian mengikuti **rantai direktori** seperti Hermes: dari folder kerja
+sekarang lalu naik ke direktori induk (maks 4 level), ditambah Home. Jadi file
+aturan di `/root/agents.md` tetap terdeteksi walaupun tool dijalankan dari
+`/root/workspace/...`. `CLAUDE.md`, `claude.md`, dan `.hermes.md` juga dikenali.
 
 ## Keamanan Penulisan Config
 

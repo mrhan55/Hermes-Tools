@@ -224,5 +224,76 @@ class TestHelpers(Base):
         self.assertIn("***", self.ht.mask("sk-123456789abc"))
 
 
+class TestRulesDetection(unittest.TestCase):
+    """Deteksi file aturan harus mengikuti konvensi Hermes (termasuk agents.md huruf kecil)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="ht-rules-")
+        self.home = os.path.join(self.tmp, "home")
+        os.makedirs(self.home, exist_ok=True)
+        self.script = os.path.join(HERE, "..", "hermes-tools.py")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _load(self, cwd):
+        spec = importlib.util.spec_from_file_location("ht_rules", SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod.HOME = self.home
+        mod.SFILE = os.path.join(self.home, "settings.json")
+        mod.CFG = os.path.join(self.home, "config.yaml")
+        old = os.getcwd()
+        os.chdir(cwd)
+        self.addCleanup(os.chdir, old)
+        return mod
+
+    def test_detects_lowercase_agents_md(self):
+        p = os.path.join(self.tmp, "agents.md")
+        with open(p, "w") as f:
+            f.write("# agents.md\n")
+        m = self._load(self.tmp)
+        self.assertIn(p, m.find_rules())
+
+    def test_detects_uppercase_agents_md(self):
+        p = os.path.join(self.tmp, "AGENTS.md")
+        with open(p, "w") as f:
+            f.write("# AGENTS.md\n")
+        m = self._load(self.tmp)
+        self.assertIn(p, m.find_rules())
+
+    def test_detects_override_first(self):
+        for name in ("AGENTS.override.md", "AGENTS.md", "agents.md"):
+            with open(os.path.join(self.tmp, name), "w") as f:
+                f.write(f"# {name}\n")
+        m = self._load(self.tmp)
+        found = m.find_rules()
+        self.assertEqual(len([p for p in found if p.startswith(self.tmp)]), 3)
+
+    def test_finds_in_parent_directory(self):
+        sub = os.path.join(self.tmp, "proj", "src")
+        os.makedirs(sub)
+        p = os.path.join(self.tmp, "agents.md")
+        with open(p, "w") as f:
+            f.write("# parent\n")
+        m = self._load(sub)
+        self.assertIn(p, m.find_rules(), "harus menemukan agents.md di direktori induk")
+
+    def test_template_uses_lowercase_name(self):
+        p = os.path.join(self.tmp, "agents.md")
+        m = self._load(self.tmp)
+        m.pick_new_rules = lambda: p
+        import builtins
+        orig = builtins.input
+        builtins.input = lambda *a, **k: "y"
+        try:
+            m.rules_init()
+        finally:
+            builtins.input = orig
+        self.assertTrue(os.path.exists(p))
+        with open(p) as f:
+            self.assertTrue(f.read().startswith("# agents.md"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

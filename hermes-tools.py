@@ -23,7 +23,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 
 HOME = os.path.expanduser(os.environ.get("HERMES_HOME", "~/.hermes"))
 
@@ -1013,7 +1013,7 @@ def set_default_model(state):
 # Rules file (AGENTS.md / .hermes.md)
 # ---------------------------------------------------------------------------
 
-RULES_TEMPLATE = """# AGENTS.md
+RULES_TEMPLATE = """# agents.md
 
 ## Aturan Umum
 - Jawab ringkas, jelas, dan langsung ke inti.
@@ -1022,49 +1022,118 @@ RULES_TEMPLATE = """# AGENTS.md
 - Utamakan verifikasi nyata (jalankan perintah) daripada klaim.
 """
 
+# Urutan nama file aturan yang benar-benar dibaca Hermes
+# (lihat hermes-agent/agent/prompt_builder.py::_agents_md_candidates).
+# Per direktori, nama pertama yang ADA dan TIDAK KOSONG yang dipakai.
+RULES_NAMES = ("AGENTS.override.md", "AGENTS.md", "agents.md")
+RULES_NAMES_EXTRA = ("CLAUDE.md", "claude.md", ".hermes.md")
 
-def rules_candidates():
-    return [
-        _home("AGENTS.md"),
-        os.path.abspath("AGENTS.md"),
-        os.path.abspath(".hermes.md"),
-    ]
+
+def rules_dirs():
+    """Direktori yang dipindai, sesuai rantai direktori Hermes.
+
+    Hermes membaca file aturan dari root proyek/git sampai cwd, jadi kita
+    mulai dari cwd lalu naik ke atas (maks 4 level) — bukan hanya cwd.
+    """
+    dirs = []
+    cur = os.path.abspath(os.getcwd())
+    for _ in range(5):
+        if cur not in dirs:
+            dirs.append(cur)
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    # Home juga dipakai Hermes sebagai lokasi global
+    home = os.path.abspath(HOME)
+    if home not in dirs:
+        dirs.append(home)
+    return dirs
+
+
+def _rules_files_in(directory):
+    """Cari file aturan di satu direktori, urut sesuai prioritas Hermes."""
+    found = []
+    for name in RULES_NAMES + RULES_NAMES_EXTRA:
+        path = os.path.join(directory, name)
+        if os.path.isfile(path):
+            found.append(path)
+    return found
 
 
 def find_rules():
+    """Semua file aturan yang ditemukan, diurutkan dari yang paling relevan."""
     found = []
-    for p in rules_candidates():
-        ap = os.path.abspath(os.path.expanduser(p))
-        if os.path.exists(ap) and ap not in found:
+    candidates = []
+
+    # 1) Yang dicatat tool sebelumnya (termasuk custom path)
+    candidates.extend(_saved_rules_paths())
+
+    # 2) Rantai direktori cwd -> atas, plus home
+    for d in rules_dirs():
+        candidates.extend(_rules_files_in(d))
+
+    # 3) Lokasi global Hermes
+    candidates.append(os.path.join(HOME, "AGENTS.md"))
+    candidates.append(os.path.join(HOME, "agents.md"))
+
+    for p in candidates:
+        ap = os.path.abspath(os.path.expanduser(str(p)))
+        if os.path.isfile(ap) and ap not in found:
             found.append(ap)
     return found
 
 
+def _saved_rules_paths():
+    try:
+        with open(SFILE) as f:
+            d = json.load(f)
+        ps = d.get("rules_paths") or []
+        return ps if isinstance(ps, list) else []
+    except Exception:
+        return []
+
+
+def save_rules_path(path):
+    st = load_settings()
+    ps = st.get("rules_paths")
+    if not isinstance(ps, list):
+        ps = []
+    if path not in ps:
+        ps.append(path)
+    st["rules_paths"] = ps
+    save_settings(st)
+
+
 def pick_new_rules():
-    g = _home("AGENTS.md")
-    l = os.path.abspath("AGENTS.md")
-    h = os.path.abspath(".hermes.md")
-    out(f"\nPilih lokasi file aturan:\n"
-        f"  [1] Global Hermes   : {g}\n"
-        f"  [2] Folder saat ini : {l}\n"
-        f"  [3] .hermes.md      : {h}\n"
+    home_dir = os.path.abspath(HOME)
+    cwd_dir = os.path.abspath(os.getcwd())
+    # Hermes membaca ketiganya; agents.md huruf kecil adalah konvensi yang
+    # dipakai di mesin ini, jadi dijadikan pilihan utama.
+    g_lower = os.path.join(home_dir, "agents.md")
+    g_upper = os.path.join(home_dir, "AGENTS.md")
+    l_lower = os.path.join(cwd_dir, "agents.md")
+    out(f"\nPilih lokasi file aturan (Hermes membaca semuanya):\n"
+        f"  [1] Home            : {g_lower}\n"
+        f"  [2] Folder saat ini : {l_lower}\n"
+        f"  [3] Home (AGENTS.md huruf besar) : {g_upper}\n"
         f"  [4] Custom path\n"
         f"  [0] Kembali (atau ketik 'back')")
     c = input("Pilih [0-4]: ").strip().lower()
     if c in BACK:
         return None
     if c == "1":
-        return g
+        return g_lower
     if c == "2":
-        return l
+        return l_lower
     if c == "3":
-        return h
+        return g_upper
     if c == "4":
         raw = input("Masukkan path folder atau file (atau 'back'): ").strip()
         if not raw or raw.lower() in BACK:
             return None
         cp = os.path.abspath(os.path.expanduser(raw))
-        return cp if cp.lower().endswith(".md") else os.path.join(cp, "AGENTS.md")
+        return cp if cp.lower().endswith(".md") else os.path.join(cp, "agents.md")
     out(f"{R}[!] Pilihan tidak valid.{X}")
     return None
 
@@ -1075,9 +1144,16 @@ def rules_init():
         return
     if os.path.exists(path) and input(f"{path} sudah ada. Timpa? (y/N): ").strip().lower() != "y":
         return
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(RULES_TEMPLATE)
+    try:
+        parent = os.path.dirname(path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(RULES_TEMPLATE)
+    except OSError as e:
+        out(f"{R}[ERR] Gagal menulis {path}: {e}{X}")
+        return
+    save_rules_path(path)
     out(f"{G}[OK] File aturan dipasang di: {path}{X}")
 
 
@@ -1300,19 +1376,28 @@ def banner(state):
     t = get_timeout()
     n_mod = sum(len(pmodels(p)) for p in provs)
     new_ver = latest_available()
-    sep = "─" * 58
+    sep = "─" * 50
     out()
-    out(f"{W}  █ █ █ █▀▀▀ █▀▀█ █▀▄▀█ █▀▀ █▀▀  ▀█▀ █▀▀█ █▀▀█ █     █▀▀{X}")
-    out(f"{W}  █▀█ █ █▀▀  █▄▄▀ █ ▀ █ █▀▀ ▀▀█   █  █  █ █  █ █     ▀▀█{X}")
-    out(f"{W}  ▀ ▀ ▀ ▀▀▀  ▀  ▀ ▀   ▀ ▀▀▀ ▀▀▀   ▀  ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀  by NETMEDIA {X}")
+    out(f"{W} ██   ██ █████ ██████  ███    ███ █████ █████  ████████ ███████  ██████  ██     ███████{X}")
+    out(f"{W} ██   ██ ██    ██   ██ ████  ████ ██    ██        ██    ██    ██ ██    ██ ██     ██     {X}")
+    out(f"{W} ███████ █████ ██████  ██ ████ ██ █████ █████     ██    ██    ██ ██    ██ ██     ███████{X}")
+    out(f"{W} ██   ██ ██    ██   ██ ██  ██  ██ ██       ██     ██    ██    ██ ██    ██ ██         ██{X}")
+    out(f"{W} ██   ██ █████ ██   ██ ██      ██ █████ █████     ██    ███████  ██████  ███████ ███████{X}")
+    out()
+    out(f"{W}   ████████  ███████  ███████  ██     ███████       by NETMEDIA {X}")
+    out(f"{W}      ██    ██     ██ ██    ██ ██     ██     {X}")
+    out(f"{W}      ██    ██     ██ ██    ██ ██     ███████ {X}")
+    out(f"{W}      ██    ██     ██ ██    ██ ██         ██ {X}")
+    out(f"{W}      ██     ███████  ███████  ███████ ███████ {X}")
     out(f"{B}{sep}{X}")
-    out(f"{W}{'Hermes Tools — Unofficial Helper CLI'.center(58)}{X}")
+    out(f"{W}{'Hermes Tools — Unofficial Helper CLI'.center(50)}{X}")
     out(f"{B}{sep}{X}")
     out(f" {C}Host   :{X} {socket.gethostname()} (v{VERSION})")
     out(f" {C}Hermes :{X} {HOME}")
-    out(f" {C}Status :{X} {len(provs)} Provider | {n_mod} Model")
+    out(f" {C}Status : {X}{len(provs)} Provider | {n_mod} Model")
     if new_ver:
         out(f" {Y}Update : versi {new_ver} tersedia! Pilih [U] untuk memperbarui{X}")
+    out(f" {C}GitHub :{X} https://github.com/mrhan55")
     out(f"{B}{sep}{X}")
     box("CPS (Custom Provider Setting)", [
         f"[A] Atur Timeout Sync (Aktif: {Y}{t}s{W})",

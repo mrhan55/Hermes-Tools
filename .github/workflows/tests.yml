@@ -57,7 +57,7 @@ jobs:
       - name: Version check
         run: |
           python hermes-tools.py --version
-          grep -q 'VERSION = "1.0.1"' hermes-tools.py
+          grep -q 'VERSION = "1.0.2"' hermes-tools.py
 
   smoke:
     name: Smoke test (mode non-interaktif)

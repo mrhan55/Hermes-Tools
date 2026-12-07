@@ -4,6 +4,36 @@ Semua perubahan penting pada proyek ini didokumentasikan di file ini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan
 [Semantic Versioning](https://semver.org/lang/id/).
 
+## [1.0.2] - 2026-12-07
+
+### Diperbaiki
+
+- **Deteksi file aturan (`[E]` Edit & `[9]` Pasang) tidak menemukan `agents.md`.**
+  Tool hanya mencari `AGENTS.md` huruf besar, padahal Hermes membaca tiga nama
+  dengan prioritas tertentu: `AGENTS.override.md` → `AGENTS.md` → `agents.md`
+  (lihat `hermes-agent/agent/prompt_builder.py::_agents_md_candidates`).
+  Akibatnya `[E]` menampilkan "Jalankan menu Pasang file aturan dulu" meskipun
+  file sudah ada — misalnya `/root/agents.md`.
+- **Pemindaian kini mengikuti rantai direktori Hermes**: dari folder kerja
+  sekarang lalu naik ke direktori induk, ditambah Home. Sebelumnya hanya cwd
+  dan Home, sehingga file di direktori induk terlewat.
+- `CLAUDE.md`, `claude.md`, dan `.hermes.md` ikut dikenali.
+- Template yang dibuat lewat `[9]` kini memakai nama `agents.md` (huruf kecil)
+  agar konsisten dengan konvensi yang dipakai Hermes di mesin ini.
+- Path yang pernah dipilih lewat wizard custom disimpan dan ikut dipindai
+  pada pengecekan berikutnya.
+
+### Diubah
+
+- **Logo banner diseragamkan** dengan OpenCode Tools (gaya blok penuh), plus
+  baris `GitHub` pada header.
+- Lebar banner disamakan menjadi 50 kolom agar konsisten di semua terminal.
+
+### Catatan
+
+- 5 test baru untuk deteksi file aturan (huruf kecil, huruf besar, override,
+  direktori induk, dan nama template). Total 23 test.
+
 ## [1.0.1] - 2026-12-07
 
 ### Ditambahkan
