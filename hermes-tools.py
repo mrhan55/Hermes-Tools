@@ -1482,7 +1482,7 @@ def banner(state):
         "[7] Lihat Daftar Provider & Model",
         "[8] Set Model Default Provider",
     ])
-    box("Rules Setting (AGENTS.md / .hermes.md)", [
+    box("agents Setting", [
         "[9] Pasang file aturan (pengguna baru)",
         "[E] Edit file aturan (auto-cek editor)",
         "[U] Cek & pasang update",

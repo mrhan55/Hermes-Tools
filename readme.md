@@ -181,7 +181,7 @@ Lihat [CHANGELOG.md](CHANGELOG.md) untuk rincian setiap rilis, atau
 [halaman Releases](https://github.com/mrhan55/Hermes-Tools/releases) untuk
 catatan pembaruan per versi.
 
-### Rules Setting
+### agents Setting
 
 - **[9] Pasang file aturan (pengguna baru):** membuat template di Home (`~/agents.md`), folder saat ini, `~/AGENTS.md`, atau custom path.
 - **[E] Edit file aturan (auto-cek editor):** mencari file aturan yang ada, memilih editor (`$EDITOR` → `nano` → `vim` → `vi`), dan memasang `nano` otomatis sesuai OS bila belum ada.
