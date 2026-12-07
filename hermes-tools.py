@@ -771,15 +771,31 @@ def sync_pid(state, pid, force_prompt=True):
 
 
 def detail_p(provs):
-    """Menu [7]: daftar provider dengan format sama seperti pick_p, plus detail.
+    """Menu [7]: detail per provider (format lama: blok 6 baris per provider).
 
-    Memakai list_p yang sama supaya tampilan konsisten di menu 2, 7, dan 8.
+    Key tetap dipanggil dari .env lewat resolve_key() dan dimaskir.
     """
     if not provs:
         out("\nBelum ada custom provider.")
         input("\nTekan Enter untuk kembali ke menu utama...")
         return
-    list_p(provs, show_detail=True)
+    for idx, p in enumerate(provs, 1):
+        pid = pname(p)
+        md = "Custom" if get_pmode(pid).get("mode") == "custom" else "Auto"
+        ke = p.get("key_env", "-")
+        keyval = resolve_key(p)
+        out(f"\n{C}[{idx}] {pid} [{md}]{X}")
+        out(f"    base_url   : {p.get('base_url', '-')}")
+        out(f"    api_mode   : {p.get('api_mode', '-')}")
+        out(f"    key_env    : {ke}  ({mask(keyval) if keyval else 'TIDAK ADA DI .env'})")
+        out(f"    model      : {p.get('model', '-')}")
+        ms = list(pmodels(p).keys())
+        if not ms:
+            out("    (Belum ada model, silakan Sync dulu)")
+        else:
+            for i, m in enumerate(ms, 1):
+                star = "*" if m == p.get("model") else " "
+                out(f"    {i:>3}. {star} {m}")
     input("\nTekan Enter untuk kembali ke menu utama...")
 
 
