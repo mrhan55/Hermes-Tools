@@ -1,0 +1,1253 @@
+#!/usr/bin/env python3
+"""
+Hermes Tools by NETMEDIA
+Unofficial helper CLI untuk mengelola Custom Provider (CPS) dan file aturan
+proyek (AGENTS.md / .hermes.md) pada Hermes Agent.
+
+Setara fitur dengan OpenCode-Tools, tapi menyesuaikan skema Hermes:
+  - config  : ~/.hermes/config.yaml  -> custom_providers: [ {name, base_url, ...} ]
+  - secrets : ~/.hermes/.env         -> HERMES_CUSTOM_<HOST>_<HASH>_API_KEY
+  - rules   : ./AGENTS.md | ./.hermes.md | ~/.hermes/*.md
+
+Python 3 stdlib saja. YAML ditulis/dibaca lewat implementasi kecil sendiri supaya
+blok komentar besar di config.yaml tidak hilang dan tidak butuh PyYAML.
+"""
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+VERSION = "1.0.0"
+
+HOME = os.path.expanduser(os.environ.get("HERMES_HOME", "~/.hermes"))
+
+
+def _home(*parts):
+    return os.path.join(HOME, *parts)
+
+
+CFG = _home("config.yaml")
+ENVF = _home(".env")
+SFILE = _home(".hermes-tools.json")
+LOGF = _home("hermes-tools.log")
+
+R, G, Y, B, C, W, D, X = (
+    "\033[91m", "\033[92m", "\033[93m", "\033[94m",
+    "\033[96m", "\033[97m", "\033[90m", "\033[0m",
+)
+
+BACK = ("0", "back", "b", "")
+
+
+def _tty():
+    return sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+
+
+def colorize(text):
+    """Strip ANSI when output is piped so logs stay clean."""
+    if _tty():
+        return text
+    return re.sub(r"\033\[[0-9;]*m", "", text)
+
+
+def out(msg=""):
+    print(colorize(str(msg)))
+
+
+# ---------------------------------------------------------------------------
+# Settings  (~/.hermes/.hermes-tools.json)
+# ---------------------------------------------------------------------------
+
+def load_settings():
+    try:
+        with open(SFILE) as f:
+            d = json.load(f)
+        if isinstance(d, dict):
+            d.setdefault("timeout", 45)
+            d.setdefault("modes", {})
+            return d
+    except Exception:
+        pass
+    return {"timeout": 45, "modes": {}}
+
+
+def save_settings(d):
+    os.makedirs(os.path.dirname(SFILE), exist_ok=True)
+    with open(SFILE, "w") as f:
+        json.dump(d, f, indent=2)
+
+
+def get_timeout():
+    try:
+        return max(5, int(load_settings().get("timeout", 45)))
+    except Exception:
+        return 45
+
+
+def set_timeout():
+    cur = get_timeout()
+    out(f"\n{C}--- Pengaturan Timeout Sync ---{X}")
+    out(f"Timeout aktif saat ini : {Y}{cur} detik{X}")
+    out("Rekomendasi            : 20 - 120 detik")
+    raw = input("Masukkan timeout baru dalam detik [0/back kembali]: ").strip().lower()
+    if raw in BACK:
+        return
+    try:
+        val = int(raw)
+        if val < 5:
+            raise ValueError
+        st = load_settings()
+        st["timeout"] = val
+        save_settings(st)
+        out(f"{G}[OK] Timeout sync diubah menjadi {val} detik.{X}")
+    except ValueError:
+        out(f"{R}[!] Masukkan angka bulat minimal 5 detik.{X}")
+
+
+# ---------------------------------------------------------------------------
+# Minimal YAML: hanya butuh block-mapping + block-sequence + scalar.
+# Struktur config.yaml Hermes memakai subset ini, jadi cukup aman.
+# ---------------------------------------------------------------------------
+
+class YamlError(Exception):
+    pass
+
+
+def _split_comment(line):
+    """Pisahkan komentar '#' yang berada di luar tanda kutip."""
+    q = None
+    for i, ch in enumerate(line):
+        if q:
+            if ch == q:
+                q = None
+        elif ch in "\"'":
+            q = ch
+        elif ch == "#" and (i == 0 or line[i - 1] in " \t"):
+            return line[:i]
+    return line
+
+
+def _parse_scalar(tok):
+    tok = tok.strip()
+    if tok == "":
+        return None
+    if tok in ("{}", "{ }"):
+        return {}
+    if tok in ("[]", "[ ]"):
+        return []
+    if tok.startswith("{") and tok.endswith("}"):
+        # flow-mapping sederhana: {a: b, c: 1}
+        body = tok[1:-1].strip()
+        if not body:
+            return {}
+        res = {}
+        for part in re.split(r",(?![^'\"]*['\"])", body):
+            if ":" in part:
+                k, v = part.split(":", 1)
+                res[_parse_scalar(k)] = _parse_scalar(v)
+        return res
+    if tok.startswith("[") and tok.endswith("]"):
+        body = tok[1:-1].strip()
+        if not body:
+            return []
+        return [_parse_scalar(p) for p in body.split(",")]
+    if len(tok) >= 2 and tok[0] == tok[-1] and tok[0] in "\"'":
+        body = tok[1:-1]
+        if tok[0] == '"':
+            body = body.replace('\\"', '"').replace("\\n", "\n").replace("\\\\", "\\")
+        else:
+            body = body.replace("''", "'")
+        return body
+    if tok in ("null", "~", "Null", "NULL"):
+        return None
+    if tok in ("true", "True", "TRUE", "yes", "Yes"):
+        return True
+    if tok in ("false", "False", "FALSE", "no", "No"):
+        return False
+    try:
+        return int(tok)
+    except ValueError:
+        pass
+    try:
+        return float(tok)
+    except ValueError:
+        pass
+    return tok
+
+
+def _strip_blank(lines):
+    """Buang baris kosong & komentar penuh, kembalikan (indent, text)."""
+    res = []
+    for ln in lines:
+        s = _split_comment(ln).rstrip()
+        if not s.strip():
+            continue
+        res.append((len(s) - len(s.lstrip(" ")), s.strip()))
+    return res
+
+
+def _parse_block(tokens, pos, indent):
+    if pos >= len(tokens):
+        return None, pos
+    cur_indent, text = tokens[pos]
+    if cur_indent < indent:
+        return None, pos
+    if text.startswith("- "):
+        return _parse_seq(tokens, pos, cur_indent)
+    return _parse_map(tokens, pos, cur_indent)
+
+
+def _parse_seq(tokens, pos, indent):
+    seq = []
+    while pos < len(tokens):
+        ind, text = tokens[pos]
+        if ind != indent or not text.startswith("- "):
+            break
+        rest = text[2:].strip()
+        pos += 1
+        if rest == "":
+            val, pos = _parse_block(tokens, pos, indent + 1)
+            seq.append(val)
+        elif ":" in rest and not rest.startswith(("'", '"')):
+            # inline map pada item sequence: "- name: X"
+            sub_indent = indent + 2
+            sub = [(sub_indent, rest)]
+            while pos < len(tokens) and tokens[pos][0] > indent:
+                sub.append(tokens[pos])
+                pos += 1
+            val, _ = _parse_map(sub, 0, sub_indent)
+            seq.append(val)
+        else:
+            seq.append(_parse_scalar(rest))
+    return seq, pos
+
+
+def _parse_map(tokens, pos, indent):
+    mp = {}
+    while pos < len(tokens):
+        ind, text = tokens[pos]
+        if ind < indent:
+            break
+        if ind > indent:
+            break
+        if text.startswith("- "):
+            break
+        m = re.match(r"^([^:]+):\s*(.*)$", text)
+        if not m:
+            pos += 1
+            continue
+        key = _parse_scalar(m.group(1))
+        rest = m.group(2).strip()
+        pos += 1
+        if rest == "":
+            if pos < len(tokens) and (tokens[pos][0] > indent or
+                                      (tokens[pos][0] == indent and tokens[pos][1].startswith("- "))):
+                val, pos = _parse_block(tokens, pos, tokens[pos][0])
+            else:
+                val = None
+        elif rest in ("|", ">", "|-", ">-", "|+", ">+"):
+            # block scalar: makan semua baris yang lebih dalam
+            chunks = []
+            while pos < len(tokens) and tokens[pos][0] > indent:
+                chunks.append(tokens[pos][1])
+                pos += 1
+            val = ("\n" if rest[0] == "|" else " ").join(chunks)
+        else:
+            val = _parse_scalar(rest)
+        mp[key] = val
+    return mp, pos
+
+
+def yaml_load(text):
+    tokens = _strip_blank(text.splitlines())
+    if not tokens:
+        return {}
+    data, _ = _parse_block(tokens, 0, tokens[0][0])
+    return data if data is not None else {}
+
+
+def yaml_dump(obj, indent=0):
+    """Emit YAML block-style untuk dict/list/scalar."""
+    pad = "  " * indent
+    lines = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            key = str(k)
+            if isinstance(v, dict):
+                if v:
+                    lines.append(f"{pad}{key}:")
+                    lines.append(yaml_dump(v, indent + 1))
+                else:
+                    lines.append(f"{pad}{key}: {{}}")
+            elif isinstance(v, list):
+                if v:
+                    lines.append(f"{pad}{key}:")
+                    lines.append(yaml_dump(v, indent + 1))
+                else:
+                    lines.append(f"{pad}{key}: []")
+            else:
+                lines.append(f"{pad}{key}: {_scalar(v)}")
+    elif isinstance(obj, list):
+        for item in obj:
+            if isinstance(item, dict) and item:
+                sub = yaml_dump(item, indent + 1).splitlines()
+                sub[0] = sub[0].replace("  " * (indent + 1), "", 1)
+                lines.append(f"{pad}- {sub[0]}")
+                lines.extend(sub[1:])
+            elif isinstance(item, list):
+                lines.append(f"{pad}-")
+                lines.append(yaml_dump(item, indent + 1))
+            else:
+                lines.append(f"{pad}- {_scalar(item)}")
+    return "\n".join(lines)
+
+
+def _scalar(v):
+    if v is None:
+        return "null"
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return str(v)
+    s = str(v)
+    if s == "" or re.search(r"[:#\[\]{},&*!|>'\"%@`]", s) or s.strip() != s:
+        return "'" + s.replace("'", "''") + "'"
+    return s
+
+
+# ---------------------------------------------------------------------------
+# Config: baca blok custom_providers tanpa menyentuh komentar file
+# ---------------------------------------------------------------------------
+
+def load_cfg():
+    """Baca custom_providers dari config.yaml.
+
+    Mengembalikan dict {providers: list, raw_text: str, block: (start,end)}
+    """
+    if not os.path.exists(CFG):
+        return {"providers": [], "lines": [], "block": None}
+    with open(CFG, encoding="utf-8") as f:
+        raw = f.read()
+    data = yaml_load(raw)
+    if not isinstance(data, dict):
+        raise YamlError("config.yaml tidak menghasilkan mapping di level atas")
+    provs = data.get("custom_providers")
+    if not isinstance(provs, list):
+        provs = []
+    lines = raw.splitlines()
+    block = _find_block(lines, "custom_providers")
+    return {"providers": provs, "lines": lines, "block": block, "data": data}
+
+
+MARKER = "# `custom_providers` dikelola oleh hermes-tools (blok ini ditulis ulang)."
+
+
+def _find_block(lines, key):
+    """Cari rentang baris blok top-level `key:` -> (start, end).
+
+    Baris komentar tepat DI ATAS key yang dibuat tool ini (MARKER) ikut
+    dihitung sebagai bagian blok, supaya penulisan berulang tidak
+    menduplikasi header.
+    """
+    start = None
+    for i, ln in enumerate(lines):
+        if re.match(rf"^{re.escape(key)}\s*:", ln):
+            start = i
+            break
+    if start is None:
+        return None
+    begin = start
+    while begin > 0 and lines[begin - 1].strip() == MARKER.strip():
+        begin -= 1
+    end = len(lines)
+    for j in range(start + 1, len(lines)):
+        ln = lines[j]
+        if not ln.strip() or ln.lstrip().startswith("#"):
+            continue
+        if not ln.startswith((" ", "\t")):
+            end = j
+            break
+    return (begin, end)
+
+
+def save_cfg(state):
+    """Tulis ulang hanya blok custom_providers, sisanya utuh."""
+    provs = state["providers"]
+    body = yaml_dump(provs, 1) if provs else "  []"
+    header = MARKER + "\n"
+    new_block = header + "custom_providers:\n" + body + "\n"
+
+    lines = state["lines"]
+    block = state.get("block")
+    os.makedirs(os.path.dirname(CFG), exist_ok=True)
+
+    if os.path.exists(CFG):
+        shutil.copy2(CFG, CFG + ".bak")
+
+    if block:
+        start, end = block
+        new_lines = lines[:start] + new_block.rstrip("\n").splitlines() + lines[end:]
+    else:
+        new_lines = lines + ["", "custom_providers:"] + body.splitlines()
+
+    text = "\n".join(new_lines).rstrip("\n") + "\n"
+    tmp = CFG + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, CFG)
+    state["lines"] = text.splitlines()
+    state["block"] = _find_block(state["lines"], "custom_providers")
+
+
+# ---------------------------------------------------------------------------
+# .env helpers
+# ---------------------------------------------------------------------------
+
+def read_env():
+    d = {}
+    if not os.path.exists(ENVF):
+        return d
+    with open(ENVF, encoding="utf-8", errors="replace") as f:
+        for ln in f:
+            ln = ln.rstrip("\n")
+            m = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$", ln)
+            if m:
+                val = m.group(2).strip()
+                if len(val) >= 2 and val[0] == val[-1] and val[0] in "\"'":
+                    val = val[1:-1]
+                d[m.group(1)] = val
+    return d
+
+
+def set_env(key, value):
+    """Upsert satu variabel di .env, pertahankan baris lain."""
+    os.makedirs(os.path.dirname(ENVF), exist_ok=True)
+    lines = []
+    if os.path.exists(ENVF):
+        with open(ENVF, encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+    pat = re.compile(rf"^\s*{re.escape(key)}\s*=")
+    replaced = False
+    for i, ln in enumerate(lines):
+        if pat.match(ln):
+            lines[i] = f"{key}={value}"
+            replaced = True
+            break
+    if not replaced:
+        lines.append(f"{key}={value}")
+    tmp = ENVF + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, ENVF)
+
+
+def key_env_name(base_url, provider_name=None, explicit=None):
+    """Buat nama variabel .env unik per provider.
+
+    Hash ikut memasukkan nama provider supaya dua provider dengan host sama
+    (mis. dua key berbeda untuk satu endpoint) tidak saling menimpa di .env.
+    """
+    if explicit:
+        return explicit
+    host = re.sub(r"^https?://", "", base_url or "").split("/")[0]
+    host = re.sub(r"[^A-Za-z0-9]", "_", host).upper()
+    import hashlib
+    salt = f"{base_url or host}::{provider_name or ''}"
+    h = hashlib.sha256(salt.encode()).hexdigest()[:8].upper()
+    return f"HERMES_CUSTOM_{host}_{h}_API_KEY"
+
+
+# ---------------------------------------------------------------------------
+# Provider mode bookkeeping
+# ---------------------------------------------------------------------------
+
+def get_pmode(pid):
+    return load_settings()["modes"].get(pid, {"mode": "auto", "selected": []})
+
+
+def set_pmode(pid, mode, selected=None):
+    st = load_settings()
+    st["modes"][pid] = {"mode": mode, "selected": list(selected or [])}
+    save_settings(st)
+
+
+def del_pmode(pid):
+    st = load_settings()
+    if pid in st["modes"]:
+        del st["modes"][pid]
+        save_settings(st)
+
+
+def pname(p):
+    return p.get("name", "?")
+
+
+def pmodels(p):
+    ms = p.get("models")
+    return ms if isinstance(ms, dict) else {}
+
+
+def find_p(provs, pid):
+    for p in provs:
+        if pname(p) == pid:
+            return p
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Model fetching
+# ---------------------------------------------------------------------------
+
+def fetch_models(url, key):
+    headers = {"User-Agent": f"hermes-tools/{VERSION}"}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    base = url.rstrip("/")
+    if base.endswith("/v1"):
+        target = base + "/models"
+    else:
+        target = base + "/models"
+    req = urllib.request.Request(target, headers=headers)
+    with urllib.request.urlopen(req, timeout=get_timeout()) as r:
+        data = json.loads(r.read().decode())
+    ids = []
+    if isinstance(data, dict):
+        rows = data.get("data") or data.get("models") or []
+    elif isinstance(data, list):
+        rows = data
+    else:
+        rows = []
+    for m in rows:
+        if isinstance(m, dict):
+            mid = m.get("id") or m.get("name")
+            if mid:
+                ids.append(str(mid))
+        elif isinstance(m, str):
+            ids.append(m)
+    return {mid: {} for mid in dict.fromkeys(ids)}
+
+
+def fetch_with_log(pid, url, key):
+    try:
+        models = fetch_models(url, key)
+        if not models:
+            out(f"{Y}[!] {pid}: endpoint merespons OK tapi daftar model kosong.{X}")
+            return None
+        return models
+    except urllib.error.HTTPError as e:
+        body = e.read().decode(errors="ignore")[:120].strip()
+        msg = f"HTTP {e.code} ({e.reason}) - cek API key/URL | {body}"
+    except urllib.error.URLError as e:
+        msg = f"Jaringan/Timeout ({e.reason}) - cek IP, port, atau server"
+    except TimeoutError:
+        msg = f"Timeout > {get_timeout()} detik - server terlalu lama merespons"
+    except json.JSONDecodeError:
+        msg = "Respons bukan JSON valid - pastikan Base URL berakhiran /v1"
+    except Exception as e:
+        msg = f"{type(e).__name__}: {e}"
+    out(f"{R}[ERR] {pid}: gagal sync -> {msg}{X}")
+    try:
+        os.makedirs(os.path.dirname(LOGF), exist_ok=True)
+        with open(LOGF, "a") as lf:
+            lf.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {pid} ({url}): {msg}\n")
+    except Exception:
+        pass
+    return None
+
+
+def mask(k):
+    if not k:
+        return "-"
+    if len(k) <= 8:
+        return k[:2] + "***"
+    return k[:4] + "***" + k[-4:]
+
+
+# ---------------------------------------------------------------------------
+# UI helpers
+# ---------------------------------------------------------------------------
+
+def list_p(provs):
+    if not provs:
+        out("\nBelum ada custom provider.")
+        return []
+    out("\nDaftar Custom Provider:")
+    names = []
+    for i, p in enumerate(provs, 1):
+        pid = pname(p)
+        names.append(pid)
+        md = "Custom" if get_pmode(pid).get("mode") == "custom" else "Auto"
+        key_name = p.get("key_env") or ("config.api_key" if p.get("api_key") else "-")
+        active = "*" if p.get("model") else " "
+        out(f" {active}{i}. {pid} [{md}] | {p.get('base_url', '-')} | "
+            f"key: {key_name} | {len(pmodels(p))} model | default: {p.get('model', '-')}")
+    return names
+
+
+def pick_p(provs, prompt="Pilih nomor [0/back kembali]: "):
+    names = list_p(provs)
+    if not names:
+        return None
+    out(" 0. Kembali (atau ketik 'back')")
+    raw = input(prompt).strip().lower()
+    if raw in BACK:
+        return None
+    try:
+        idx = int(raw) - 1
+        if 0 <= idx < len(names):
+            return names[idx]
+    except ValueError:
+        pass
+    out(f"{R}[!] Pilihan tidak valid.{X}")
+    return None
+
+
+def parse_range(raw, ids, allow_all=True):
+    if not raw:
+        return []
+    if allow_all and raw == "all":
+        return list(ids)
+    chosen = []
+    try:
+        for part in raw.split(","):
+            part = part.strip()
+            if not part:
+                continue
+            if "-" in part:
+                a, b = [int(x) for x in part.split("-", 1)]
+                for k in range(a, b + 1):
+                    if 1 <= k <= len(ids) and ids[k - 1] not in chosen:
+                        chosen.append(ids[k - 1])
+            else:
+                k = int(part)
+                if 1 <= k <= len(ids) and ids[k - 1] not in chosen:
+                    chosen.append(ids[k - 1])
+    except ValueError:
+        out(f"{R}[!] Format pilihan tidak valid.{X}")
+        return []
+    return chosen
+
+
+def select_models_ui(all_models, prev_sel=None):
+    ids = list(all_models.keys())
+    prev = set(prev_sel or [])
+    out(f"\n{C}--- Pilih Model ({len(ids)} tersedia) ---{X}")
+    for i, mid in enumerate(ids, 1):
+        mark = "*" if mid in prev else " "
+        out(f"  [{i:>3}] {mark} {mid}")
+    out("Ketik nomor dipisah koma/rentang (contoh: 1,3,5-7), 'all', atau '0/back' batal:")
+    raw = input("Pilihan model: ").strip().lower()
+    if raw in BACK:
+        return None
+    chosen = parse_range(raw, ids)
+    if not chosen:
+        out(f"{R}[!] Tidak ada model yang dipilih.{X}")
+        return None
+    return chosen
+
+
+def resolve_key(p):
+    """Ambil API key dari key_env (file .env) atau api_key inline."""
+    if p.get("api_key"):
+        return str(p["api_key"])
+    ke = p.get("key_env")
+    if ke:
+        return read_env().get(ke, "")
+    return ""
+
+
+# ---------------------------------------------------------------------------
+# CPS actions
+# ---------------------------------------------------------------------------
+
+def sync_pid(state, pid, force_prompt=True):
+    provs = state["providers"]
+    p = find_p(provs, pid)
+    if not p:
+        return False
+    url = p.get("base_url", "")
+    if not url:
+        out(f"{Y}[!] {pid}: base_url kosong, dilewati.{X}")
+        return False
+    key = resolve_key(p)
+    if not key:
+        out(f"{Y}[!] {pid}: API key untuk {p.get('key_env', '-')} tidak ditemukan di .env.{X}")
+
+    pm = get_pmode(pid)
+    mode = pm.get("mode", "auto")
+    action = "all"
+    if force_prompt and mode == "custom":
+        prev = pm.get("selected", [])
+        out(f"\n{Y}[*] Provider '{pid}' memakai Custom Model Selection ({len(prev)} model terpilih).{X}")
+        out("  [1] Use last customed model (sinkronkan hanya model pilihan terakhir)")
+        out("  [2] Sync all (masukkan semua model & ubah ke Auto Sync)")
+        out("  [3] Pilih ulang custom model")
+        out("  [0] Lewati provider ini")
+        ch = input("Pilih [0-3]: ").strip().lower()
+        if ch in BACK:
+            return False
+        if ch == "1":
+            action = "last"
+        elif ch == "2":
+            action = "all_auto"
+        elif ch == "3":
+            action = "pick"
+        else:
+            out(f"{R}[!] Pilihan tidak valid, dilewati.{X}")
+            return False
+
+    models = fetch_with_log(pid, url, key)
+    if not models:
+        return False
+
+    if action == "last":
+        prev = [m for m in pm.get("selected", [])]
+        kept = {m: {} for m in prev if m in models}
+        if not kept:
+            out(f"{Y}[!] Tidak ada model pilihan terakhir yang tersisa di server. Pilih ulang:{X}")
+            chosen = select_models_ui(models, prev)
+            if not chosen:
+                return False
+            p["models"] = {m: {} for m in chosen}
+            set_pmode(pid, "custom", chosen)
+        else:
+            p["models"] = kept
+            set_pmode(pid, "custom", list(kept.keys()))
+        if p.get("model") not in pmodels(p):
+            p["model"] = next(iter(pmodels(p)), p.get("model"))
+        p["models_discovered"] = True
+        out(f"{G}[OK] {pid}: {len(pmodels(p))}/{len(models)} custom model disinkronkan.{X}")
+        return True
+
+    if action == "pick":
+        chosen = select_models_ui(models, pm.get("selected", []))
+        if not chosen:
+            return False
+        p["models"] = {m: {} for m in chosen}
+        set_pmode(pid, "custom", chosen)
+        if p.get("model") not in pmodels(p):
+            p["model"] = chosen[0]
+        p["models_discovered"] = True
+        out(f"{G}[OK] {pid}: {len(chosen)}/{len(models)} custom model disimpan.{X}")
+        return True
+
+    p["models"] = models
+    if action == "all_auto":
+        set_pmode(pid, "auto", [])
+    if p.get("model") not in pmodels(p):
+        p["model"] = next(iter(models), p.get("model"))
+    p["models_discovered"] = True
+    out(f"{G}[OK] {pid}: {len(models)} model disinkronkan (default: {p.get('model')}).{X}")
+    return True
+
+
+def detail_p(provs):
+    if not provs:
+        out("\nBelum ada custom provider.")
+        input("\nTekan Enter untuk kembali ke menu utama...")
+        return
+    env = read_env()
+    for idx, p in enumerate(provs, 1):
+        pid = pname(p)
+        md = "Custom" if get_pmode(pid).get("mode") == "custom" else "Auto"
+        ke = p.get("key_env", "-")
+        keyval = env.get(ke, "") if ke != "-" else p.get("api_key", "")
+        out(f"\n{C}[{idx}] {pid} [{md}]{X}")
+        out(f"    base_url   : {p.get('base_url', '-')}")
+        out(f"    api_mode   : {p.get('api_mode', '-')}")
+        out(f"    key_env    : {ke}  ({mask(keyval) if keyval else 'TIDAK ADA DI .env'})")
+        out(f"    model      : {p.get('model', '-')}")
+        ms = list(pmodels(p).keys())
+        if not ms:
+            out("    (Belum ada model, silakan Sync dulu)")
+        else:
+            for i, m in enumerate(ms, 1):
+                star = "*" if m == p.get("model") else " "
+                out(f"    {i:>3}. {star} {m}")
+    input("\nTekan Enter untuk kembali ke menu utama...")
+
+
+def add_p(state):
+    provs = state["providers"]
+    pid = name = url = key = ""
+    api_mode = "chat_completions"
+    mode_choice = "1"
+    step = 0
+    while step < 6:
+        if step == 0:
+            v = input("Nama provider (contoh: 9ROUTER NETMEDIA | 0/back menu): ").strip()
+            if not v or v.lower() in BACK:
+                return
+            if find_p(provs, v):
+                out(f"{R}Provider dengan nama itu sudah ada.{X}")
+                continue
+            pid = v
+            step = 1
+        elif step == 1:
+            v = input(f"Base URL (contoh https://host/v1) ('back' ulang nama): ").strip().rstrip("/")
+            if v.lower() in BACK:
+                step = 0
+                continue
+            if not v:
+                continue
+            url = v
+            step = 2
+        elif step == 2:
+            v = input("API Key (kosongkan jika endpoint tanpa auth) ('back' ulang URL): ").strip()
+            if v.lower() in BACK and v:
+                step = 1
+                continue
+            key = v
+            step = 3
+        elif step == 3:
+            out("\nMode API:")
+            out("  [1] chat_completions  (OpenAI-compatible standar)")
+            out("  [2] codex_responses   (endpoint /responses gaya Codex)")
+            out("  [0] Kembali ubah API Key ('back')")
+            v = input("Pilih mode [1-2 / back]: ").strip().lower()
+            if v in BACK:
+                step = 2
+                continue
+            if v == "1":
+                api_mode = "chat_completions"
+                step = 4
+            elif v == "2":
+                api_mode = "codex_responses"
+                step = 4
+            else:
+                out(f"{R}[!] Pilihan tidak valid.{X}")
+        elif step == 4:
+            out("\nMode sinkronisasi model:")
+            out("  [1] Auto Sync (semua model masuk otomatis)")
+            out("  [2] Custom Selection Model (pilih model tertentu saja)")
+            out("  [0] Kembali ubah mode API ('back')")
+            v = input("Pilih mode [1-2 / back]: ").strip().lower()
+            if v in BACK:
+                step = 3
+                continue
+            if v in ("1", "2"):
+                mode_choice = v
+                step = 5
+            else:
+                out(f"{R}[!] Pilihan tidak valid.{X}")
+        elif step == 5:
+            ke = key_env_name(url, pid)
+            holder = next((x for x in provs if x.get("key_env") == ke), None)
+            if holder:
+                suffix = re.sub(r"[^A-Za-z0-9]", "", pid).upper()[:12]
+                ke = ke.replace("_API_KEY", f"_{suffix}_API_KEY")
+            default_name = re.sub(r"[^A-Za-z0-9]+", "-", pid).strip("-").lower() or "model"
+            v = input(f"Nama model default (boleh kosong, nanti diisi saat sync) [{default_name}]: ").strip()
+            entry = {
+                "name": pid,
+                "base_url": url,
+                "key_env": ke,
+                "model": v or default_name,
+                "api_mode": api_mode,
+                "models": {},
+            }
+            if key:
+                set_env(ke, key)
+                out(f"{G}[OK] API key disimpan ke {ENVF} sebagai {ke}{X}")
+            else:
+                out(f"{Y}[!] Tanpa API key. Set manual: {ke}=... di {ENVF}{X}")
+            provs.append(entry)
+            if mode_choice == "1":
+                set_pmode(pid, "auto", [])
+                sync_pid(state, pid, force_prompt=False)
+            else:
+                models = fetch_with_log(pid, url, key)
+                if models:
+                    chosen = select_models_ui(models)
+                    if chosen:
+                        entry["models"] = {m: {} for m in chosen}
+                        entry["model"] = chosen[0]
+                        entry["models_discovered"] = True
+                        set_pmode(pid, "custom", chosen)
+                        out(f"{G}[OK] {pid}: {len(chosen)}/{len(models)} custom model disimpan.{X}")
+                    else:
+                        set_pmode(pid, "custom", [])
+                        out(f"{Y}[!] Provider disimpan tanpa model. Jalankan Sync nanti.{X}")
+                else:
+                    set_pmode(pid, "custom", [])
+            save_cfg(state)
+            return
+
+
+def update_p(state):
+    provs = state["providers"]
+    while True:
+        pid = pick_p(provs)
+        if not pid:
+            return
+        p = find_p(provs, pid)
+        nu = nk = ""
+        step = 0
+        while step < 2:
+            if step == 0:
+                v = input(f"Base URL baru [{p.get('base_url', '')}] (Enter skip / 'back' pilih ulang): ").strip().rstrip("/")
+                if v.lower() in BACK:
+                    step = -1
+                    break
+                nu = v
+                step = 1
+            elif step == 1:
+                cur = resolve_key(p)
+                v = input(f"API Key baru [{mask(cur)}] (Enter skip / 'back' ulang URL): ").strip()
+                if v.lower() in BACK:
+                    step = 0
+                    continue
+                nk = v
+                step = 2
+        if step == -1:
+            continue
+        if nu:
+            p["base_url"] = nu
+        if nk:
+            ke = p.get("key_env") or key_env_name(p.get("base_url", ""), pid)
+            p["key_env"] = ke
+            p.pop("api_key", None)
+            set_env(ke, nk)
+            out(f"{G}[OK] API key baru disimpan ke {ENVF} sebagai {ke}{X}")
+        sync_pid(state, pid)
+        save_cfg(state)
+        return
+
+
+def del_p(state):
+    provs = state["providers"]
+    pid = pick_p(provs)
+    if pid and input(f"Hapus '{pid}'? ketik 'y' untuk lanjut: ").strip().lower() == "y":
+        p = find_p(provs, pid)
+        ke = p.get("key_env") if p else None
+        state["providers"] = [x for x in provs if pname(x) != pid]
+        del_pmode(pid)
+        save_cfg(state)
+        out(f"{G}[OK] '{pid}' dihapus dari config.{X}")
+        if ke:
+            out(f"{D}     Variabel {ke} tetap ada di .env (dihapus manual bila perlu).{X}")
+
+
+def del_models(state):
+    provs = state["providers"]
+    while True:
+        pid = pick_p(provs)
+        if not pid:
+            return
+        p = find_p(provs, pid)
+        ms = pmodels(p)
+        if not ms:
+            out(f"{Y}[!] Provider '{pid}' belum memiliki model.{X}")
+            continue
+        ids = list(ms.keys())
+        out(f"\n{C}--- Hapus Model pada '{pid}' ({len(ids)} model) ---{X}")
+        for i, mid in enumerate(ids, 1):
+            out(f"  [{i:>3}] {mid}")
+        out("Ketik nomor model yang ingin dihapus (contoh: 1,3,5-7), 'all', atau '0/back':")
+        raw = input("Pilihan model: ").strip().lower()
+        if raw in BACK:
+            continue
+        targets = parse_range(raw, ids)
+        if not targets:
+            out(f"{R}[!] Tidak ada model yang dipilih.{X}")
+            continue
+        if input(f"Hapus {len(targets)} model dari '{pid}'? (y/N): ").strip().lower() != "y":
+            continue
+        for mid in targets:
+            ms.pop(mid, None)
+        remaining = list(ms.keys())
+        was_auto = get_pmode(pid).get("mode", "auto") == "auto"
+        set_pmode(pid, "custom", remaining)
+        if p.get("model") not in remaining:
+            p["model"] = remaining[0] if remaining else ""
+            out(f"{Y}[*] Model default '{pid}' diubah ke '{p.get('model') or '-'}'.{X}")
+        save_cfg(state)
+        out(f"{G}[OK] {len(targets)} model dihapus dari '{pid}'. Tersisa {len(remaining)} model.{X}")
+        if was_auto:
+            out(f"{Y}[*] Mode '{pid}' diubah ke Custom agar model yang dihapus tidak masuk lagi saat sync.{X}")
+        return
+
+
+def set_default_model(state):
+    provs = state["providers"]
+    pdf = state["data"].get("model") if isinstance(state.get("data"), dict) else None
+    default_model = pdf.get("default") if isinstance(pdf, dict) else pdf
+    while True:
+        pid = pick_p(provs, "Pilih provider untuk dijadikan model aktif [0/back]: ")
+        if not pid:
+            return
+        p = find_p(provs, pid)
+        ms = list(pmodels(p).keys())
+        if not ms:
+            out(f"{Y}[!] Jalankan Sync dulu untuk '{pid}'.{X}")
+            continue
+        out(f"\n{C}--- Pilih Model Default ({pid}) ---{X}")
+        for i, mid in enumerate(ms, 1):
+            star = "*" if mid == default_model else " "
+            out(f"  [{i:>3}] {star} {mid}")
+        out("Ketik nomor model, atau '0/back' batal:")
+        raw = input("Pilihan: ").strip().lower()
+        if raw in BACK:
+            continue
+        chosen = parse_range(raw, ms, allow_all=False)
+        if len(chosen) != 1:
+            out(f"{R}[!] Pilih tepat satu model.{X}")
+            continue
+        mdl = chosen[0]
+        p["model"] = mdl
+        save_cfg(state)
+        out(f"{G}[OK] Model default '{pid}' di-set ke '{mdl}'.{X}")
+        out(f"{D}     Aktifkan sebagai model sesi dengan: hermes config set model.default '{mdl}'{X}")
+        out(f"{D}     atau di sesi berjalan: /model {mdl}{X}")
+        return
+
+
+# ---------------------------------------------------------------------------
+# Rules file (AGENTS.md / .hermes.md)
+# ---------------------------------------------------------------------------
+
+RULES_TEMPLATE = """# AGENTS.md
+
+## Aturan Umum
+- Jawab ringkas, jelas, dan langsung ke inti.
+- Jelaskan rencana sebelum mengubah banyak file.
+- Jangan ubah kredensial atau hapus data penting tanpa konfirmasi.
+- Utamakan verifikasi nyata (jalankan perintah) daripada klaim.
+"""
+
+
+def rules_candidates():
+    return [
+        _home("AGENTS.md"),
+        os.path.abspath("AGENTS.md"),
+        os.path.abspath(".hermes.md"),
+    ]
+
+
+def find_rules():
+    found = []
+    for p in rules_candidates():
+        ap = os.path.abspath(os.path.expanduser(p))
+        if os.path.exists(ap) and ap not in found:
+            found.append(ap)
+    return found
+
+
+def pick_new_rules():
+    g = _home("AGENTS.md")
+    l = os.path.abspath("AGENTS.md")
+    h = os.path.abspath(".hermes.md")
+    out(f"\nPilih lokasi file aturan:\n"
+        f"  [1] Global Hermes   : {g}\n"
+        f"  [2] Folder saat ini : {l}\n"
+        f"  [3] .hermes.md      : {h}\n"
+        f"  [4] Custom path\n"
+        f"  [0] Kembali (atau ketik 'back')")
+    c = input("Pilih [0-4]: ").strip().lower()
+    if c in BACK:
+        return None
+    if c == "1":
+        return g
+    if c == "2":
+        return l
+    if c == "3":
+        return h
+    if c == "4":
+        raw = input("Masukkan path folder atau file (atau 'back'): ").strip()
+        if not raw or raw.lower() in BACK:
+            return None
+        cp = os.path.abspath(os.path.expanduser(raw))
+        return cp if cp.lower().endswith(".md") else os.path.join(cp, "AGENTS.md")
+    out(f"{R}[!] Pilihan tidak valid.{X}")
+    return None
+
+
+def rules_init():
+    path = pick_new_rules()
+    if not path:
+        return
+    if os.path.exists(path) and input(f"{path} sudah ada. Timpa? (y/N): ").strip().lower() != "y":
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(RULES_TEMPLATE)
+    out(f"{G}[OK] File aturan dipasang di: {path}{X}")
+
+
+def install_nano():
+    termux = "com.termux" in os.environ.get("PREFIX", "")
+    pre = "" if (termux or os.geteuid() == 0 or not shutil.which("sudo")) else "sudo "
+    if termux and shutil.which("pkg"):
+        cmd = "pkg install -y nano"
+    elif sys.platform == "darwin" and shutil.which("brew"):
+        cmd = "brew install nano"
+    elif shutil.which("apt-get"):
+        cmd = f"{pre}apt-get update && {pre}apt-get install -y nano"
+    elif shutil.which("pacman"):
+        cmd = f"{pre}pacman -Sy --noconfirm nano"
+    elif shutil.which("dnf"):
+        cmd = f"{pre}dnf install -y nano"
+    elif shutil.which("apk"):
+        cmd = f"{pre}apk add --no-cache nano"
+    else:
+        return False
+    return subprocess.call(cmd, shell=True) == 0
+
+
+def pick_editor():
+    for e in (os.environ.get("EDITOR"), os.environ.get("VISUAL"), "nano", "vim", "vi"):
+        if e and shutil.which(e):
+            return e
+    return None
+
+
+def rules_edit():
+    found = find_rules()
+    if not found:
+        out(f"\n{R}Jalankan menu 'Pasang file aturan' terlebih dahulu.{X}")
+        return
+    if len(found) == 1:
+        path = found[0]
+    else:
+        out("\nFile aturan ditemukan di:")
+        for i, fpath in enumerate(found, 1):
+            out(f"  [{i}] {fpath}")
+        out("  [0] Kembali (atau ketik 'back')")
+        raw = input("Pilih nomor [0/back kembali]: ").strip().lower()
+        if raw in BACK:
+            return
+        try:
+            idx = int(raw) - 1
+            if not (0 <= idx < len(found)):
+                raise ValueError
+            path = found[idx]
+        except Exception:
+            out(f"{R}[!] Pilihan tidak valid.{X}")
+            return
+    ed = pick_editor()
+    if not ed:
+        out(f"{Y}[*] Tidak ada editor terpasang, mencoba memasang nano...{X}")
+        if install_nano() and shutil.which("nano"):
+            ed = "nano"
+        else:
+            out(f"{R}[ERR] Gagal memasang editor. Edit manual: {path}{X}")
+            return
+    subprocess.call([ed, path])
+
+
+# ---------------------------------------------------------------------------
+# Banner & main loop
+# ---------------------------------------------------------------------------
+
+def box(title, items, width=56):
+    out(f"{B}╔{'═' * width}╗{X}")
+    out(f"{B}║{X} {C}{title.ljust(width - 2)}{X} {B}║{X}")
+    out(f"{B}╠{'═' * width}╣{X}")
+    for it in items:
+        vis = len(re.sub(r"\033\[[0-9;]*m", "", it))
+        out(f"{B}║{X} {W}{it}{' ' * max(0, width - 2 - vis)}{X} {B}║{X}")
+    out(f"{B}╚{'═' * width}╝{X}")
+
+
+def banner(state):
+    provs = state["providers"]
+    t = get_timeout()
+    n_mod = sum(len(pmodels(p)) for p in provs)
+    sep = "─" * 58
+    out()
+    out(f"{W}  █ █ █ █▀▀▀ █▀▀█ █▀▄▀█ █▀▀ █▀▀  ▀█▀ █▀▀█ █▀▀█ █     █▀▀{X}")
+    out(f"{W}  █▀█ █ █▀▀  █▄▄▀ █ ▀ █ █▀▀ ▀▀█   █  █  █ █  █ █     ▀▀█{X}")
+    out(f"{W}  ▀ ▀ ▀ ▀▀▀  ▀  ▀ ▀   ▀ ▀▀▀ ▀▀▀   ▀  ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀  by NETMEDIA {X}")
+    out(f"{B}{sep}{X}")
+    out(f"{W}{'Hermes Tools — Unofficial Helper CLI'.center(58)}{X}")
+    out(f"{B}{sep}{X}")
+    out(f" {C}Host   :{X} {socket.gethostname()} (v{VERSION})")
+    out(f" {C}Hermes :{X} {HOME}")
+    out(f" {C}Status :{X} {len(provs)} Provider | {n_mod} Model")
+    out(f"{B}{sep}{X}")
+    box("CPS (Custom Provider Setting)", [
+        f"[A] Atur Timeout Sync (Aktif: {Y}{t}s{W})",
+        "[1] Sync Semua Provider",
+        "[2] Sync Satu Provider",
+        "[3] Tambah Provider Baru",
+        "[4] Update URL / API Key (auto-sync)",
+        "[5] Hapus Provider",
+        "[6] Hapus Model",
+        "[7] Lihat Daftar Provider & Model",
+        "[8] Set Model Default Provider",
+    ])
+    box("Rules Setting (AGENTS.md / .hermes.md)", [
+        "[9] Pasang file aturan (pengguna baru)",
+        "[E] Edit file aturan (auto-cek editor)",
+        "[0] Keluar",
+    ])
+
+
+def main():
+    if not os.path.exists(CFG):
+        out(f"{Y}[!] config.yaml tidak ditemukan di {CFG}{X}")
+        out(f"{D}    Set HERMES_HOME bila instalasi berada di folder lain.{X}")
+    while True:
+        try:
+            state = load_cfg()
+        except Exception as e:
+            out(f"{R}[ERR] Gagal membaca {CFG}: {e}{X}")
+            return 1
+        banner(state)
+        c = input(f"{Y}Pilih menu [A, E, 0-9]: {X}").strip().lower()
+        provs = state["providers"]
+        try:
+            if c == "a":
+                set_timeout()
+            elif c == "1":
+                changed = False
+                for p in list(provs):
+                    if sync_pid(state, pname(p)):
+                        changed = True
+                if changed:
+                    save_cfg(state)
+            elif c == "2":
+                pid = pick_p(provs)
+                if pid and sync_pid(state, pid):
+                    save_cfg(state)
+            elif c == "3":
+                add_p(state)
+            elif c == "4":
+                update_p(state)
+            elif c == "5":
+                del_p(state)
+            elif c == "6":
+                del_models(state)
+            elif c == "7":
+                detail_p(provs)
+            elif c == "8":
+                set_default_model(state)
+            elif c == "9":
+                rules_init()
+            elif c == "e":
+                rules_edit()
+            elif c == "0":
+                return 0
+            else:
+                out(f"{R}[!] Menu tidak dikenal: {c}{X}")
+        except KeyboardInterrupt:
+            out(f"\n{D}(dibatalkan){X}")
+        except Exception as e:
+            out(f"{R}[ERR] {type(e).__name__}: {e}{X}")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
+        out(__doc__)
+        sys.exit(0)
+    if len(sys.argv) > 1 and sys.argv[1] in ("-V", "--version"):
+        out(f"hermes-tools {VERSION}")
+        sys.exit(0)
+    sys.exit(main() or 0)
