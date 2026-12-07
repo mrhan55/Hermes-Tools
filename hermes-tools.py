@@ -23,7 +23,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 
 HOME = os.path.expanduser(os.environ.get("HERMES_HOME", "~/.hermes"))
 
@@ -1510,6 +1510,32 @@ def banner(state):
     ])
 
 
+def clear_screen():
+    """Bersihkan layar agar menu utama tidak menumpuk dengan output sebelumnya.
+
+    Nonaktif bila NO_COLOR / HERMES_TOOLS_NO_CLEAR diset, atau saat output
+    dialihkan ke pipe/file (bukan terminal interaktif).
+    """
+    if os.environ.get("HERMES_TOOLS_NO_CLEAR") or os.environ.get("NO_COLOR"):
+        return
+    if not sys.stdout.isatty():
+        return
+    try:
+        # ANSI: pindah kursor ke kiri-atas + hapus layar + hapus scrollback
+        sys.stdout.write("\033[H\033[2J\033[3J")
+        sys.stdout.flush()
+    except Exception:
+        pass
+
+
+def pause(prompt="\nTekan Enter untuk kembali ke menu utama..."):
+    """Tahan layar supaya pengguna sempat membaca hasil (log sync, daftar, dsb)."""
+    try:
+        input(prompt)
+    except (EOFError, KeyboardInterrupt):
+        out()
+
+
 def main():
     if not os.path.exists(CFG):
         out(f"{Y}[!] config.yaml tidak ditemukan di {CFG}{X}")
@@ -1520,6 +1546,7 @@ def main():
         except Exception as e:
             out(f"{R}[ERR] Gagal membaca {CFG}: {e}{X}")
             return 1
+        clear_screen()
         banner(state)
         c = input(f"{Y}Pilih menu [A, E, U, 0-9]: {X}").strip().lower()
         provs = state["providers"]
@@ -1535,10 +1562,13 @@ def main():
                         changed = True
                 if changed:
                     save_cfg(state)
+                pause()  # biar log hasil sync sempat dibaca
             elif c == "2":
                 pid = pick_p(provs)
                 if pid and sync_pid(state, pid):
                     save_cfg(state)
+                if pid:
+                    pause()  # tampilkan hasil sync satu provider
             elif c == "3":
                 add_p(state)
             elif c == "4":
@@ -1559,10 +1589,12 @@ def main():
                 return 0
             else:
                 out(f"{R}[!] Menu tidak dikenal: {c}{X}")
+                pause()
         except KeyboardInterrupt:
             out(f"\n{D}(dibatalkan){X}")
         except Exception as e:
             out(f"{R}[ERR] {type(e).__name__}: {e}{X}")
+            pause()
 
 
 if __name__ == "__main__":

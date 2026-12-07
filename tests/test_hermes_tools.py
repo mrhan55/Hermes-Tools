@@ -224,6 +224,53 @@ class TestHelpers(Base):
         self.assertIn("***", self.ht.mask("sk-123456789abc"))
 
 
+class TestScreenControl(unittest.TestCase):
+    """clear_screen harus aman di non-tty dan bisa dinonaktifkan lewat env."""
+
+    def _load(self):
+        spec = importlib.util.spec_from_file_location("ht_screen", SCRIPT)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_no_output_when_not_tty(self):
+        import io
+        mod = self._load()
+        buf = io.StringIO()
+        old = sys.stdout
+        sys.stdout = buf
+        try:
+            mod.clear_screen()
+        finally:
+            sys.stdout = old
+        self.assertEqual(buf.getvalue(), "", "non-tty tidak boleh menulis escape")
+
+    def test_disabled_by_env(self):
+        import io
+        mod = self._load()
+        os.environ["HERMES_TOOLS_NO_CLEAR"] = "1"
+        buf = io.StringIO()
+        old = sys.stdout
+        sys.stdout = buf
+        try:
+            mod.clear_screen()
+        finally:
+            sys.stdout = old
+            del os.environ["HERMES_TOOLS_NO_CLEAR"]
+        self.assertEqual(buf.getvalue(), "")
+
+    def test_pause_survives_eof(self):
+        import builtins
+        mod = self._load()
+        orig = builtins.input
+        builtins.input = lambda *a, **k: (_ for _ in ()).throw(EOFError())
+        try:
+            mod.pause()  # tidak boleh melempar
+        finally:
+            builtins.input = orig
+
+
 class TestRulesDetection(unittest.TestCase):
     """Deteksi file aturan harus mengikuti konvensi Hermes (termasuk agents.md huruf kecil)."""
 

@@ -4,6 +4,27 @@ Semua perubahan penting pada proyek ini didokumentasikan di file ini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan
 [Semantic Versioning](https://semver.org/lang/id/).
 
+## [1.0.4] - 2026-12-07
+
+### Ditambahkan
+
+- **Auto-clear layar.** Menu utama sekarang dibersihkan sebelum digambar ulang,
+  jadi output sebelumnya tidak lagi menumpuk dan mendorong banner keluar layar.
+  Bisa dinonaktifkan dengan `HERMES_TOOLS_NO_CLEAR=1` atau `NO_COLOR=1`;
+  otomatis tidak aktif bila output dialihkan ke pipe/file.
+- **Menu [1] dan [2] berhenti sejenak** (`Tekan Enter untuk kembali ke menu
+  utama...`) setelah selesai, supaya log hasil sync sempat dibaca — sama seperti
+  menu [7]. Sebelumnya log langsung tertimpa banner baru.
+- Menu lain (tambah/ubah/hapus provider, timeout, aturan) langsung kembali ke
+  menu utama dengan layar bersih.
+- Pesan error dan pilihan menu tidak dikenal juga berhenti sejenak agar terbaca.
+
+### Catatan
+
+- Tiga test baru untuk `clear_screen` dan `pause` (non-tty, env penonaktif,
+  dan EOF). Total 26 test.
+- Tidak ada perubahan format config, lokasi file, atau cara kerja provider.
+
 ## [1.0.3] - 2026-12-07
 
 ### Diperbaiki
