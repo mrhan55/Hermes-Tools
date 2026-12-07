@@ -41,3 +41,7 @@ Rilis publik pertama.
 - Python 3 stdlib saja; tanpa dependensi eksternal dan tanpa PyYAML.
 - Parser/dumper YAML internal mendukung block-mapping, block-sequence,
   flow-collection kosong (`{}`, `[]`), scalar bertanda kutip, dan bool/null.
+
+## [Unreleased]
+
+Tidak ada.
