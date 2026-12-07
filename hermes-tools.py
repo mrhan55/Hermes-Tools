@@ -1382,33 +1382,39 @@ BOX_W = 58          # lebar dalam box (tanpa border kiri/kanan)
 RULE_W = BOX_W + 2  # garis horizontal = lebar total box (border + isi)
 
 
-# Logo blok 5 baris. Dua varian: ukuran penuh dan ringkas, dipilih otomatis
-# sesuai lebar terminal agar tidak berantakan di layar sempit.
+# Logo blok 3 baris (gaya ringkas). Dipilih otomatis versi penuh atau satu
+# baris teks sesuai lebar terminal agar tidak terpotong.
 _LOGO_GLYPHS = {
-    "H": ["██   ██", "██   ██", "███████", "██   ██", "██   ██"],
-    "E": ["███████", "██     ", "██████ ", "██     ", "███████"],
-    "R": ["██████ ", "██   ██", "██████ ", "██   ██", "██   ██"],
-    "M": ["██   ██", "███ ███", "██ █ ██", "██   ██", "██   ██"],
-    "S": ["███████", "██     ", "███████", "     ██", "███████"],
-    "T": ["███████", "   ██  ", "   ██  ", "   ██  ", "   ██  "],
-    "O": ["███████", "██   ██", "██   ██", "██   ██", "███████"],
-    "L": ["██     ", "██     ", "██     ", "██     ", "███████"],
+    "A": [" ▄▀▀▀▄ ", "█▀▀▀█ ", "█   █ "],
+    "C": ["▄▀▀▀▀", "█     ", " ▀▀▀▀▀"],
+    "D": ["█▀▀▀▄ ", "█   █ ", "█▄▄▄▀ "],
+    "E": ["█▀▀▀▀", "█▀▀▀ ", "█▄▄▄▄"],
+    "H": ["█   █ ", "█▀▀▀█ ", "█   █ "],
+    "L": ["█     ", "█     ", "█▄▄▄▄ "],
+    "M": ["█▄ ▄█ ", "█ ▀ █ ", "█   █ "],
+    "O": ["▄▀▀▀▄ ", "█   █ ", "▀▄▄▄▀ "],
+    "R": ["█▀▀▀▄ ", "█▄▄▀  ", "█  ▀▄ "],
+    "S": ["▀▀▀▀▀", "▀▀▀▀▄", "▄▄▄▄▀"],
+    "T": ["▀█▀▀▀ ", " █    ", " █▄▄▄▄"],
 }
 
 
 def _logo_rows(text):
-    """Render teks jadi 5 baris blok; tiap kata di baris sendiri."""
+    """Render teks jadi 3 baris blok; tiap kata di baris sendiri."""
     rows = []
     for w in text.split():
-        block = [""] * 5
+        block = ["", "", ""]
         for i, ch in enumerate(w):
             g = _LOGO_GLYPHS.get(ch)
             if not g:
                 continue
             sep = "" if i == len(w) - 1 else " "
-            for r in range(5):
+            for r in range(3):
                 block[r] += g[r] + sep
         rows.extend(b.rstrip() for b in block)
+        rows.append("")  # baris kosong pemisah antar-kata
+    while rows and rows[-1] == "":
+        rows.pop()
     return rows
 
 
@@ -1452,7 +1458,7 @@ def banner(state):
     new_ver = latest_available()
     sep = "─" * RULE_W
     out()
-    for line in logo("HERMES"):
+    for line in logo("HERMES TOOLS"):
         out(f"{W}{line}{X}")
     out(f"{B}{sep}{X}")
     out(f"{W}{'Hermes Tools — Unofficial Helper CLI'.center(RULE_W)}{X}")
