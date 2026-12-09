@@ -23,7 +23,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.0.6"
+VERSION = "1.0.7"
 
 HOME = os.path.expanduser(os.environ.get("HERMES_HOME", "~/.hermes"))
 
@@ -146,6 +146,12 @@ def _parse_scalar(tok):
         return {}
     if tok in ("[]", "[ ]"):
         return []
+    if tok.startswith("{") and not tok.endswith("}"):
+        raise YamlError("flow mapping tidak ditutup")
+    if tok.startswith("[") and not tok.endswith("]"):
+        raise YamlError("flow sequence tidak ditutup")
+    if len(tok) >= 1 and tok[0] in "\"'" and (len(tok) < 2 or tok[-1] != tok[0]):
+        raise YamlError("string tidak ditutup")
     if tok.startswith("{") and tok.endswith("}"):
         # flow-mapping sederhana: {a: b, c: 1}
         body = tok[1:-1].strip()
@@ -245,8 +251,7 @@ def _parse_map(tokens, pos, indent):
             break
         m = re.match(r"^([^:]+):\s*(.*)$", text)
         if not m:
-            pos += 1
-            continue
+            raise YamlError(f"baris YAML tidak dikenali pada indent {ind}")
         key = _parse_scalar(m.group(1))
         rest = m.group(2).strip()
         pos += 1
@@ -273,7 +278,9 @@ def yaml_load(text):
     tokens = _strip_blank(text.splitlines())
     if not tokens:
         return {}
-    data, _ = _parse_block(tokens, 0, tokens[0][0])
+    data, pos = _parse_block(tokens, 0, tokens[0][0])
+    if pos != len(tokens):
+        raise YamlError("baris YAML tidak terpakai setelah parsing")
     return data if data is not None else {}
 
 
@@ -330,6 +337,17 @@ def _scalar(v):
 # Config: baca blok custom_providers tanpa menyentuh komentar file
 # ---------------------------------------------------------------------------
 
+def _validated_yaml(text):
+    """Validate YAML with the stdlib parser used by this tool."""
+    try:
+        data = yaml_load(text)
+    except YamlError:
+        raise
+    if not isinstance(data, dict):
+        raise YamlError("Config harus berupa mapping; tidak ada penulisan.")
+    return data
+
+
 def load_cfg():
     """Baca custom_providers dari config.yaml.
 
@@ -339,9 +357,7 @@ def load_cfg():
         return {"providers": [], "lines": [], "block": None}
     with open(CFG, encoding="utf-8") as f:
         raw = f.read()
-    data = yaml_load(raw)
-    if not isinstance(data, dict):
-        raise YamlError("config.yaml tidak menghasilkan mapping di level atas")
+    data = _validated_yaml(raw)
     provs = data.get("custom_providers")
     if not isinstance(provs, list):
         provs = []
@@ -375,7 +391,7 @@ def _find_block(lines, key):
         ln = lines[j]
         if not ln.strip() or ln.lstrip().startswith("#"):
             continue
-        if not ln.startswith((" ", "\t")):
+        if not ln.startswith((" ", "\t")) and not re.match(r"^-(?:\s|$)", ln):
             end = j
             break
     return (begin, end)
@@ -392,9 +408,6 @@ def save_cfg(state):
     block = state.get("block")
     os.makedirs(os.path.dirname(CFG), exist_ok=True)
 
-    if os.path.exists(CFG):
-        shutil.copy2(CFG, CFG + ".bak")
-
     if block:
         start, end = block
         new_lines = lines[:start] + new_block.rstrip("\n").splitlines() + lines[end:]
@@ -402,6 +415,9 @@ def save_cfg(state):
         new_lines = lines + ["", "custom_providers:"] + body.splitlines()
 
     text = "\n".join(new_lines).rstrip("\n") + "\n"
+    _validated_yaml(text)
+    if os.path.exists(CFG):
+        shutil.copy2(CFG, CFG + ".bak")
     tmp = CFG + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(text)

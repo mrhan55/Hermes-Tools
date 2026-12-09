@@ -4,6 +4,31 @@ Semua perubahan penting pada proyek ini didokumentasikan di file ini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan
 [Semantic Versioning](https://semver.org/lang/id/).
 
+## [1.0.7] - 2026-12-09
+
+### Diperbaiki
+
+- **Sync merusak `config.yaml`** (laporan pengguna 2026-12-09): config jadi tidak
+  bisa dimuat Hermes setelah sync. Tiga lapis perbaikan:
+  1. Parser internal diperketat — flow mapping/sequence dan string yang tidak
+     ditutup kini ditolak, baris yang tidak dikenali melempar `YamlError`
+     (sebelumnya diam-diam dilewati), dan baris tersisa setelah parsing dianggap
+     error, bukan diabaikan.
+  2. **Validasi sebelum menulis**: kandidat hasil tulis divalidasi penuh dengan
+     `yaml_load` sebelum backup dan `os.replace`. YAML invalid tidak pernah lagi
+     menggantikan config utuh; backup `.bak` hanya dibuat setelah validasi lolos.
+  3. `_find_block` mengenali sequence item tanpa indent (`- name:` di kolom 0)
+     sebagai bagian blok `custom_providers`, jadi blok tidak terpotong di tengah
+     dan tidak menyisakan list ganda.
+- Tab di file aturan/konfigurasi tetap ditolak sebagai indentasi — jelas di
+  error, bukan rusak diam-diam.
+
+### Catatan
+
+- Test baru `tests/test_config_safety.py` (4 test: roundtrip indentless 3×,
+  backup hanya setelah validasi, input invalid ditolak, kandidat invalid ditolak
+  sebelum menyentuh backup). Total **32 test**.
+
 ## [1.0.6] - 2026-12-07
 
 ### Diperbaiki
